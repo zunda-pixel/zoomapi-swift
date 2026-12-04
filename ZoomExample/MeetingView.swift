@@ -137,63 +137,131 @@ struct MeetingView: View {
   }
 
   #if canImport(WebRTC)
-    private var participantStage: some View {
-      VStack(spacing: 16) {
-        if let participant = model.selectedParticipant {
-          ZStack {
-            if participant.isVideoOn, model.receivedVideoReady,
-              let track = model.receivedVideo.first
-            {
-              VideoPreview(track: track)
-                .background(.black)
-                .accessibilityElement(children: .ignore)
-                .accessibilityLabel("\(participant.displayName)の映像")
-                .accessibilityIdentifier("remoteVideo")
-            } else {
-              ParticipantAvatar(name: participant.displayName)
-            }
-          }
-          .frame(maxWidth: .infinity, maxHeight: .infinity)
-          Label(
-            participant.displayName,
-            systemImage: participant.isMuted ? "mic.slash.fill" : "person.fill"
+    @ViewBuilder private var participantStage: some View {
+      if model.participants.isEmpty {
+        ContentUnavailableView(
+          "参加者を待っています", systemImage: "person.crop.circle",
+          description: Text("相手が参加すると映像またはアイコンを表示します。"))
+      } else {
+        ParticipantCarousel(
+          participantIDs: model.participants.map(\.id),
+          visibleID: Binding(
+            get: { Int64(model.subscribeUserID) },
+            set: { if let id = $0 { model.selectParticipant(id) } }
           )
-          .font(.headline)
-          if !participant.isVideoOn {
-            Text("カメラはオフです").font(.footnote).foregroundStyle(.secondary)
-          } else if !model.receivedVideoReady {
-            Text("映像を受信中…").font(.footnote).foregroundStyle(.secondary)
+        ) {
+          ForEach(model.participants) { participant in
+            ParticipantTile(
+              name: participant.displayName,
+              isMuted: participant.isMuted,
+              isVideoOn: participant.isVideoOn,
+              track: model.selectedParticipant?.id == participant.id && model.receivedVideoReady
+                ? model.receivedVideo.first : nil
+            )
+            .containerRelativeFrame(.horizontal)
+            .frame(maxHeight: .infinity)
+            .id(participant.id)
           }
-          if model.participants.count > 1 {
-            Menu("参加者を選択", systemImage: "person.2") {
-              ForEach(model.participants) { participant in
-                Button(participant.displayName) { model.selectParticipant(participant.id) }
-              }
-            }
-          }
-        } else {
-          ContentUnavailableView(
-            "参加者を待っています", systemImage: "person.crop.circle",
-            description: Text("相手が参加すると映像またはアイコンを表示します。"))
         }
       }
     }
+
   #endif
 }
 
-private struct ParticipantAvatar: View {
-  let name: String
+#if canImport(WebRTC)
+  private struct ParticipantCarousel<Content: View>: View {
+    let participantIDs: [Int64]
+    @Binding var visibleID: Int64?
+    @ViewBuilder let content: Content
 
-  var body: some View {
-    VStack(spacing: 16) {
-      Image(systemName: "person.crop.circle.fill")
-        .resizable().scaledToFit().frame(maxWidth: 112, maxHeight: 112)
-        .foregroundStyle(.secondary)
-      Text(name).font(.title2).multilineTextAlignment(.center)
+    var body: some View {
+      ScrollView(.horizontal) {
+        LazyHStack(spacing: 12) { content }
+          .scrollTargetLayout()
+      }
+      .contentMargins(.horizontal, 16, for: .scrollContent)
+      .scrollTargetBehavior(.viewAligned)
+      .scrollPosition(id: $visibleID)
+      .accessibilityElement(children: .contain)
+      .accessibilityLabel("参加者")
+      .accessibilityScrollAction { edge in
+        guard let id = visibleID, let current = participantIDs.firstIndex(of: id) else { return }
+        let next: Int
+        switch edge {
+        case .leading: next = current - 1
+        case .trailing: next = current + 1
+        default: return
+        }
+        guard participantIDs.indices.contains(next) else { return }
+        visibleID = participantIDs[next]
+      }
+      .accessibilityIdentifier("participantCarousel")
     }
-    .padding()
-    .accessibilityElement(children: .combine)
-    .accessibilityLabel("\(name)、映像なし")
-    .accessibilityIdentifier("participantAvatar")
   }
-}
+
+  private struct ParticipantTile: View {
+    let name: String
+    let isMuted: Bool
+    let isVideoOn: Bool
+    let track: RTCVideoTrack?
+
+    var body: some View {
+      ZStack {
+        Color(white: 0.1)
+        if isVideoOn, let track {
+          VideoPreview(track: track)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel("\(name)の映像")
+            .accessibilityIdentifier("remoteVideo")
+        } else {
+          VStack(spacing: 16) {
+            Image(systemName: "person.crop.circle.fill")
+              .resizable().scaledToFit().frame(maxWidth: 112, maxHeight: 112)
+              .foregroundStyle(.secondary)
+              .accessibilityHidden(true)
+            Text(isVideoOn ? "映像を受信中…" : "カメラはオフです")
+              .font(.footnote).foregroundStyle(.secondary)
+          }
+          .padding()
+          .accessibilityElement(children: .ignore)
+          .accessibilityLabel("\(name)、映像なし")
+          .accessibilityIdentifier("participantAvatar")
+        }
+      }
+      .overlay(alignment: .bottomLeading) {
+        Label(name, systemImage: isMuted ? "mic.slash.fill" : "person.fill")
+          .font(.callout.weight(.medium))
+          .lineLimit(1)
+          .foregroundStyle(.white)
+          .padding(10)
+          .background(.black.opacity(0.7), in: .rect(cornerRadius: 8))
+          .padding(12)
+          .accessibilityLabel("\(name)、\(isMuted ? "マイクオフ" : "マイクオン")")
+          .accessibilityIdentifier("participantName")
+      }
+      .clipShape(.rect(cornerRadius: 16))
+    }
+  }
+
+  #if DEBUG
+    struct ParticipantCarouselPreview: View {
+      @State private var visibleID: Int64? = 1
+
+      var body: some View {
+        ParticipantCarousel(participantIDs: [1, 2, 3], visibleID: $visibleID) {
+          ForEach([Int64(1), 2, 3], id: \.self) { id in
+            ParticipantTile(name: "参加者 \(id)", isMuted: id != 2, isVideoOn: false, track: nil)
+              .containerRelativeFrame(.horizontal)
+              .id(id)
+          }
+        }
+        .preferredColorScheme(.dark)
+      }
+    }
+
+    #Preview("参加者の横スクロール") {
+      ParticipantCarouselPreview()
+    }
+  #endif
+#endif

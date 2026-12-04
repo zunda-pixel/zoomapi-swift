@@ -15,6 +15,18 @@ struct ContentView: View {
   @Environment(\.scenePhase) private var scenePhase
 
   var body: some View {
+    #if DEBUG && canImport(WebRTC)
+      if ProcessInfo.processInfo.arguments.contains("--participant-carousel-preview") {
+        ParticipantCarouselPreview()
+      } else {
+        content
+      }
+    #else
+      content
+    #endif
+  }
+
+  private var content: some View {
     NavigationStack {
       Form {
         statusSection
