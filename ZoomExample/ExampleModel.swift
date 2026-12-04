@@ -66,8 +66,17 @@ final class ExampleModel {
     private(set) var mediaStatus = "未接続"
     private(set) var receivedVideo: [RTCVideoTrack] = []
     var subscribeUserID = ""
+    private(set) var cameraRequested = false
+    private(set) var microphoneRequested = false
+    private(set) var receivedVideoReady = false
+    private var decodedFrameBaseline: UInt64 = 0
+    private var lastDecodedFrames: UInt64 = 0
+    private var mediaOperationID = UUID()
   #endif
 
+  struct MeetingPresentation: Identifiable { let id = UUID() }
+  var meetingPresentation: MeetingPresentation?
+  private(set) var isExitingMeeting = false
   var input = Input()
   private(set) var operation: Operation?
   private(set) var participants: [MeetingParticipant] = []
@@ -189,6 +198,7 @@ final class ExampleModel {
     } else {
       guard !hasActiveSession, selected == .jwt ? canSign : canConnect else { return }
     }
+    if selected == .join { meetingPresentation = MeetingPresentation() }
     operation = selected
     errorMessage = nil
     resultTitle = ""
@@ -300,12 +310,20 @@ final class ExampleModel {
           switch media.state {
           case .connected:
             let stats = await media.statistics()
+            lastDecodedFrames = stats.videoFramesDecoded
+            receivedVideoReady =
+              subscribedVideoID != nil && subscribedVideoID == Int64(subscribeUserID)
+              && selectedParticipant?.isVideoOn == true
+              && stats.videoFramesDecoded > decodedFrameBaseline
             mediaStatus =
               "映像 送信 \(stats.videoBytesSent) / 受信 \(stats.videoBytesReceived) bytes・復号 \(stats.videoFramesDecoded) frames、音声 送信 \(stats.audioBytesSent) / 受信 \(stats.audioBytesReceived) bytes・再生 \(stats.audioSamplesPlayed) samples"
           case .failed: mediaStatus = "メディア接続失敗"
           default: break
           }
         }
+      #endif
+      #if canImport(WebRTC)
+        reconcileMeetingMedia()
       #endif
       do { try await Task.sleep(for: .seconds(1)) } catch { return }
     }
@@ -315,6 +333,9 @@ final class ExampleModel {
     guard let session else { return }
     let current = await session.state
     let ownID = try? await session.ownUserID()
+    #if canImport(WebRTC)
+      let previousVideoOn = selectedParticipant?.isVideoOn
+    #endif
     participants = await session.participants.values.filter {
       $0.id != ownID && !$0.isInWaitingRoom
     }.sorted { $0.id < $1.id }
@@ -323,18 +344,22 @@ final class ExampleModel {
         !participants.contains(where: { String($0.id) == subscribeUserID })
       {
         subscribeUserID = ""
-        subscribedVideoID = nil
+        receivedVideoReady = false
+      }
+      if previousVideoOn != selectedParticipant?.isVideoOn {
+        receivedVideoReady = false
+        decodedFrameBaseline = lastDecodedFrames
       }
     #endif
     admission = await session.admission
     #if canImport(WebRTC)
-      if admission == .waiting, media != nil { stopMedia() }
+      if admission == .waiting, media != nil { stopMedia(preservePreferences: true) }
     #endif
     guard current != sessionState else { return }
     sessionState = current
     #if canImport(WebRTC)
       if current == .failed || current == .left || current == .closed || current == .joining {
-        stopMedia()
+        stopMedia(preservePreferences: current == .joining)
       }
     #endif
     if current == .failed {
@@ -359,43 +384,115 @@ final class ExampleModel {
   }
 
   #if canImport(WebRTC)
-    enum MediaAction { case connect, camera, microphone, subscribe }
+    var selectedParticipant: MeetingParticipant? {
+      participants.first { String($0.id) == subscribeUserID }
+    }
 
-    func mediaAction(_ action: MediaAction) {
-      guard !mediaBusy, sessionState == .joined, let session else { return }
+    func selectParticipant(_ id: Int64) {
+      guard subscribeUserID != String(id) else { return }
+      subscribeUserID = String(id)
+      receivedVideoReady = false
+    }
+
+    func toggleCamera() {
+      errorMessage = nil
+      cameraRequested.toggle()
+      if !cameraRequested { media?.localVideoTrack.isEnabled = false }
+      reconcileMeetingMedia()
+    }
+
+    func toggleMicrophone() {
+      errorMessage = nil
+      microphoneRequested.toggle()
+      if !microphoneRequested { media?.localAudioTrack?.isEnabled = false }
+      reconcileMeetingMedia()
+    }
+
+    func retryMedia() {
+      stopMedia(preservePreferences: true)
+      errorMessage = nil
+      reconcileMeetingMedia()
+    }
+
+    private func reconcileMeetingMedia() {
+      guard meetingPresentation != nil, !mediaBusy, !isBusy, !isExitingMeeting,
+        sessionState == .joined, admission == .admitted, let session,
+        media == nil || media?.state == .connected
+      else { return }
+      if subscribeUserID.isEmpty {
+        if let participant = participants.first(where: { $0.isVideoOn }) ?? participants.first {
+          selectParticipant(participant.id)
+        }
+      }
+      if media != nil, cameraRequested == cameraEnabled, microphoneRequested == microphoneEnabled,
+        subscribedVideoID == Int64(subscribeUserID)
+      {
+        return
+      }
       mediaBusy = true
+      let operationID = UUID()
+      mediaOperationID = operationID
       mediaTask = Task {
         defer {
-          mediaBusy = false
-          mediaTask = nil
+          if mediaOperationID == operationID {
+            mediaBusy = false
+            mediaTask = nil
+          }
         }
         do {
-          switch action {
-          case .connect:
-            let stream = try await MediaSession(meeting: session)
+          let stream: MediaSession
+          if let media {
+            stream = media
+          } else {
+            stream = try await MediaSession(meeting: session)
             media = stream
             mediaStatus = "接続中…"
             try await stream.connect()
-            mediaStatus = "ICE/DTLS接続済み"
-          case .camera:
-            guard let media else { return }
-            if cameraEnabled { try await media.stopCamera() } else { try await media.startCamera() }
-            cameraEnabled.toggle()
-          case .microphone:
-            guard let media else { return }
-            try await media.setMicrophoneEnabled(!microphoneEnabled)
-            microphoneEnabled.toggle()
-          case .subscribe:
-            guard let userID = Int64(subscribeUserID), userID > 0 else {
-              throw MediaError.invalidConfiguration
-            }
-            if let previous = subscribedVideoID, previous != userID {
-              try await session.unsubscribeVideo(userID: previous)
-            }
-            try await session.subscribeVideo(userID: userID)
-            subscribedVideoID = userID
           }
-          record("メディア操作を実行しました。")
+          try Task.checkCancellation()
+          guard media === stream else { return }
+          if cameraRequested != cameraEnabled {
+            do {
+              if cameraRequested {
+                try await stream.startCamera()
+                if !cameraRequested { try await stream.stopCamera() }
+              } else {
+                try await stream.stopCamera()
+              }
+              try Task.checkCancellation()
+              cameraEnabled = stream.localVideoTrack.isEnabled
+            } catch {
+              guard mediaOperationID == operationID else { return }
+              cameraRequested = false
+              cameraEnabled = false
+              throw error
+            }
+          }
+          if microphoneRequested != microphoneEnabled {
+            do {
+              try await stream.setMicrophoneEnabled(microphoneRequested)
+              try Task.checkCancellation()
+              stream.localAudioTrack?.isEnabled = microphoneRequested
+              microphoneEnabled = stream.localAudioTrack != nil
+            } catch {
+              guard mediaOperationID == operationID else { return }
+              microphoneRequested = false
+              microphoneEnabled = false
+              throw error
+            }
+          }
+          if subscribedVideoID != Int64(subscribeUserID) {
+            receivedVideoReady = false
+            decodedFrameBaseline = lastDecodedFrames
+            if let previous = subscribedVideoID {
+              try await session.unsubscribeVideo(userID: previous)
+              subscribedVideoID = nil
+            }
+            if let userID = Int64(subscribeUserID) {
+              try await session.subscribeVideo(userID: userID)
+              subscribedVideoID = userID
+            }
+          }
         } catch {
           if !Task.isCancelled {
             let message = Self.message(for: error)
@@ -406,16 +503,56 @@ final class ExampleModel {
       }
     }
 
-    func stopMedia() {
+    func stopMedia(preservePreferences: Bool = false) {
+      mediaOperationID = UUID()
       mediaTask?.cancel()
+      mediaTask = nil
+      mediaBusy = false
       media?.close()
       media = nil
       receivedVideo = []
+      receivedVideoReady = false
+      subscribedVideoID = nil
+      lastDecodedFrames = 0
+      decodedFrameBaseline = 0
+      if !preservePreferences {
+        cameraRequested = false
+        microphoneRequested = false
+      }
       cameraEnabled = false
       microphoneEnabled = false
       mediaStatus = "停止済み"
     }
   #endif
+
+  func exitMeeting() {
+    guard !isExitingMeeting else { return }
+    isExitingMeeting = true
+    let pending = operationTask
+    pending?.cancel()
+    Task {
+      defer { isExitingMeeting = false }
+      await pending?.value
+      #if canImport(WebRTC)
+        stopMedia()
+      #endif
+      do {
+        if let session {
+          if await session.state == .joined {
+            try await session.leave()
+          } else {
+            await session.close()
+          }
+        }
+        await refreshSessionState()
+        meetingPresentation = nil
+      } catch {
+        await refreshSessionState()
+        errorMessage = Self.message(for: error)
+        record(Self.message(for: error), isError: true)
+      }
+    }
+  }
 
   func clearEvents() { events.removeAll() }
 

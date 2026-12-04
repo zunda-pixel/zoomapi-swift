@@ -113,7 +113,7 @@ func participantDeltasPreserveNamesAndRemoveDepartedUsers() async throws {
   let participants = await session.participants
   #expect(participants.count == 2)
   #expect(participants[2048]?.displayName == "ロボット🧪")
-  #expect(participants[2048]?.isVideoOn == true)
+  #expect(participants[2048]?.isVideoOn == false)
   #expect(participants[2048]?.isMuted == true)
   #expect(participants[3072] == nil)
   try await session.subscribeVideo(userID: 2048)

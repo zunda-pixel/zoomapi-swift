@@ -206,6 +206,8 @@ public actor MeetingSession {
       }
     case 7942:
       if case .bool(let held) = body["bHold"] { updateAdmission(held: held) }
+    case 16129:
+      updateParticipants(["update": .array([.object(body)])])
     case 7937:
       updateParticipants(body)
       if let id = joinResponse?["userID"] {

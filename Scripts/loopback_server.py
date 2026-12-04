@@ -110,6 +110,7 @@ class Handler(BaseHTTPRequestHandler):
                         self.send_frame(1, json.dumps({"evt": 7937, "body": {"add": [{"id": 1024}, {"id": 2048, "dn2": name, "bVideoOn": True}, {"id": 3072}]}}).encode())
                         self.send_frame(1, b'{"evt":7937,"body":{"update":[{"id":2048,"muted":true}]}}')
                         self.send_frame(1, b'{"evt":7937,"body":{"remove":[{"id":3072}]}}')
+                        self.send_frame(1, b'{"evt":16129,"body":{"id":2048,"bVideoOn":false}}')
                         self.send_frame(1, b'{"evt":7942,"body":{"bHold":false}}')
                         continue
                     if path == "/inplace":

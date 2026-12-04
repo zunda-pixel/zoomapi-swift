@@ -21,9 +21,6 @@ struct ContentView: View {
         credentialsSection
         meetingSection
         actionsSection
-        #if canImport(WebRTC)
-          mediaSection
-        #endif
         resultSection
         eventsSection
       }
@@ -52,6 +49,15 @@ struct ContentView: View {
         if phase == .background { model.closeConnection() }
       }
     }
+    #if os(iOS)
+      .fullScreenCover(item: $model.meetingPresentation) { _ in
+        MeetingView(model: model)
+      }
+    #else
+      .sheet(item: $model.meetingPresentation) { _ in
+        MeetingView(model: model).frame(minWidth: 480, minHeight: 640)
+      }
+    #endif
   }
 
   private var statusSection: some View {
@@ -131,9 +137,11 @@ struct ContentView: View {
       Button("会議に参加", systemImage: "video.badge.waveform") { model.run(.join) }
         .disabled(model.isBusy || model.hasActiveSession || !model.canConnect)
         .accessibilityIdentifier("joinMeeting")
-      Button("会議から退出", systemImage: "rectangle.portrait.and.arrow.right") { model.run(.leave) }
-        .disabled(model.isBusy || model.sessionState != .joined)
-        .accessibilityIdentifier("leaveMeeting")
+      if model.hasActiveSession {
+        Button("会議画面を表示", systemImage: "video") {
+          model.meetingPresentation = ExampleModel.MeetingPresentation()
+        }
+      }
       DisclosureGroup("APIを個別に実行") {
         Button("JWTを生成", systemImage: "key") { model.run(.jwt) }
           .disabled(model.isBusy || model.hasActiveSession || !model.canSign)
@@ -221,41 +229,3 @@ private struct VerbatimInput: ViewModifier {
 #Preview {
   ContentView()
 }
-
-#if canImport(WebRTC)
-  extension ContentView {
-    private var mediaSection: some View {
-      Section("映像・音声（実験中）") {
-        Text(model.mediaStatus).font(.caption).foregroundStyle(.secondary)
-        Button("メディアを接続") { model.mediaAction(.connect) }
-          .disabled(
-            model.sessionState != .joined || model.admission != .admitted || model.media != nil
-              || model.mediaBusy)
-        Button(model.cameraEnabled ? "カメラを停止" : "カメラを開始") { model.mediaAction(.camera) }
-          .disabled(model.media?.state != .connected || model.mediaBusy)
-        Button(model.microphoneEnabled ? "マイクをミュート" : "マイクを開始") { model.mediaAction(.microphone) }
-          .disabled(model.media?.state != .connected || model.mediaBusy)
-        if model.cameraEnabled, let media = model.media {
-          VideoPreview(track: media.localVideoTrack).frame(height: 180)
-            .accessibilityLabel("送信するカメラ映像")
-        }
-        Button("メディアを停止") { model.stopMedia() }
-          .disabled(model.media == nil)
-        Picker("受信する参加者", selection: $model.subscribeUserID) {
-          Text("選択してください").tag("")
-          ForEach(model.participants) { participant in
-            Text("\(participant.displayName) (\(participant.id))").tag(String(participant.id))
-          }
-        }
-        Button("相手の映像を購読") { model.mediaAction(.subscribe) }
-          .disabled(
-            model.media?.state != .connected || model.mediaBusy || model.subscribeUserID.isEmpty)
-        ForEach(Array(model.receivedVideo.enumerated()), id: \.offset) { _, track in
-          VideoPreview(track: track).frame(height: 180).accessibilityLabel("受信映像")
-        }
-        Text("参加者を選んで映像を購読できます。接続成立と実際の受信は、受信量・復号数で別に確認してください。")
-          .font(.caption).foregroundStyle(.secondary)
-      }
-    }
-  }
-#endif
