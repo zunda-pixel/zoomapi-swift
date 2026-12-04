@@ -1,0 +1,31 @@
+name: CI
+
+on: pull_request
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: Linux tests
+    runs-on: ubuntu-26.04-arm
+    container: swift:latest
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install media codecs
+        run: apt-get update && apt-get install -y --no-install-recommends libavcodec-dev libavutil-dev libswscale-dev libopus-dev zlib1g-dev pkg-config python3
+      - name: Test
+        run: python3 Scripts/test_loopback.py
+      - name: Verify encrypted UDP video and audio
+        run: swift run MediaTransportProbe
+  lint:
+    name: Swift format lint
+    runs-on: ubuntu-26.04-arm
+    container: swift:latest
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - run: swift format lint -r -p -s .

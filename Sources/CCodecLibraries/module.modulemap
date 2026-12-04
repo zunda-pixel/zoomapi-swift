@@ -1,0 +1,8 @@
+module CCodecLibraries [system] {
+  header "shim.h"
+  link "avcodec"
+  link "avutil"
+  link "swscale"
+  link "opus"
+  export *
+}

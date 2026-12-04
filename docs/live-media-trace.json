@@ -1,0 +1,63 @@
+{
+  "date": "2026-12-04",
+  "timezone": "Asia/Tokyo",
+  "verification": "Two independent Swift clients in a live Zoom meeting, with host admission",
+  "zoom_official_runtime_linked": false,
+  "webrtc_implementation": "stasel/WebRTC 158.0.0 (upstream WebRTC M158)",
+  "video_source": "synthetic 640x360 color pattern, approximately 15 fps",
+  "audio_source": "silent RTP path; no microphone track requested by probe",
+  "both_participants_admitted": true,
+  "both_ice_dtls_connected": true,
+  "both_server_leave_acknowledged": true,
+  "probe_exit_code": 0,
+  "participants": [
+    {
+      "video_frames_encoded": 297,
+      "video_frames_decoded": 294,
+      "video_bytes_sent": 10578,
+      "video_bytes_received": 10214,
+      "audio_bytes_sent": 139547,
+      "audio_bytes_received": 66762,
+      "audio_samples_received": 1079040,
+      "audio_samples_played": 1074240
+    },
+    {
+      "video_frames_encoded": 297,
+      "video_frames_decoded": 294,
+      "video_bytes_sent": 15620,
+      "video_bytes_received": 10141,
+      "audio_bytes_sent": 135430,
+      "audio_bytes_received": 65844,
+      "audio_samples_received": 1084800,
+      "audio_samples_played": 1080000
+    }
+  ],
+  "additional_color_verification": {
+    "probe_exit_code": 0,
+    "participants": [
+      {
+        "video_frames_encoded": 298,
+        "video_frames_decoded": 296,
+        "colored_video_frames": 296,
+        "video_bytes_sent": 18624,
+        "video_bytes_received": 10271,
+        "audio_bytes_sent": 123118,
+        "audio_bytes_received": 60922,
+        "audio_samples_received": 2227200,
+        "audio_samples_played": 1314240
+      },
+      {
+        "video_frames_encoded": 298,
+        "video_frames_decoded": 296,
+        "colored_video_frames": 296,
+        "video_bytes_sent": 17888,
+        "video_bytes_received": 10237,
+        "audio_bytes_sent": 116248,
+        "audio_bytes_received": 61365,
+        "audio_samples_received": 2175360,
+        "audio_samples_played": 1303680
+      }
+    ],
+    "audio_note": "Probe senders request no microphone tracks; received audio can include other conference participants."
+  }
+}
