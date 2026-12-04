@@ -21,9 +21,14 @@ public actor RWGConnection {
   /// Starts the WebSocket handshake; the first I/O reports handshake failures.
   public init(endpoint: URL) throws {
     try validateEndpoint(endpoint, schemes: ["wss"])
-    let session = URLSession(configuration: .ephemeral)
+    let configuration = URLSessionConfiguration.ephemeral
+    let session = URLSession(configuration: configuration)
     self.session = session
-    self.socket = session.webSocketTask(with: endpoint)
+    var request = URLRequest(url: endpoint)
+    if endpoint.host == "zoom.us" || endpoint.host?.hasSuffix(".zoom.us") == true {
+      request.setValue("https://zoom.us", forHTTPHeaderField: "Origin")
+    }
+    self.socket = session.webSocketTask(with: request)
     self.socket.resume()
   }
 
@@ -62,6 +67,14 @@ public actor RWGConnection {
       close()
       throw error
     }
+  }
+
+  /// Reply to the binary liveness probe used by RWG alongside JSON heartbeats.
+  func echoHeartbeat(_ data: Data) async throws {
+    guard !closed, data.count == 8, data.prefix(4).allSatisfy({ $0 == 0 }) else {
+      throw CommunicationError.closed
+    }
+    try await socket.send(.data(data))
   }
 
   /// Receives text JSON or preserves a binary message without interpreting it.

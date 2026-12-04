@@ -2,7 +2,7 @@
 
 公式SDKに依存せず、Zoom会議の通信をSwiftで実装する研究ライブラリです。UIは含みません。
 
-JWT生成、会議情報の認証、接続先の解決、会議への参加と退出をSwiftで実装しています。提供されたテスト会議で、参加応答、heartbeat応答、正常退出通知を確認しました。音声・映像・画面共有は開始しません。
+JWT生成、会議情報の認証、接続先の解決、会議への参加と退出をSwiftで実装しています。提供されたテスト会議で、参加応答、heartbeat応答、正常退出通知を確認しました。シグナリング参加の成功と、待機室からの入室許可は区別します。`ZoomMedia`ではWebRTCによる音声・映像を実験的に実装し、実会議で合成映像の双方向復号と無音音声の受信・再生を確認しました。
 
 ## 実装状況
 
@@ -14,8 +14,10 @@ JWT生成、会議情報の認証、接続先の解決、会議への参加と�
 | `MeetingClient.join` | READY待機、4301送信、4098の成功判定 | 実サーバーの`res=0`を確認 |
 | `MeetingSession.leave` | 4103送信、退出応答または正常終了通知の待機 | 実サーバーの7939・reason=1を確認 |
 | `RWGConnection` | WebSocket送受信、連番、送信の直列化、キャンセル、切断 | ローカル・実サーバー |
-| 待機室・SSO・自動再接続 | 未実装 | 未検証 |
-| 音声・映像・画面共有 | 未実装 | 未検証 |
+| SSO・自動再接続 | 未実装 | 未検証 |
+| 待機室の状態 | roster/7942の`bHold`、4370による入室、`waitForAdmission` | 実会議でホスト許可後に入室・ローカルで入室前のメディア操作を拒否 |
+| 音声・映像 | `ZoomMedia`：SDP、ICE/DTLS/SRTP、カメラ、マイク、映像フレーム入力、受信トラック | 実会議で両参加者が各296フレーム復号（色成分も確認）・音声再生サンプル数を確認。実機カメラ・マイクは未検証 |
+| 画面共有 | 未実装 | 未検証 |
 
 ## 設計
 
@@ -70,6 +72,22 @@ python3 Scripts/test_loopback.py
 
 ## 実会議での検証
 
+### ZoomExampleアプリ
+
+`ZoomExample.xcodeproj`をXcodeで開き、`ZoomExample`スキームを実行します。プロジェクトは同じディレクトリのローカルパッケージ（`ZoomAPI`・`ZoomMedia`）を参照します。
+
+1. Client ID、Client Secret、会議ID、パスコード、表示名を入力します。招待URLから会議情報を取り込むこともできます。
+2. 「会議に参加」を押します。認証と接続先の解決を行い、サーバーの参加応答後、待機室にいる場合はホストの許可を待ちます。
+3. 入室許可後に「メディアを接続」を押し、必要に応じてカメラ・マイクを開始します。初回はOSの権限許可が必要です。
+4. 参加者一覧から相手を選び、映像を購読します。送信・受信バイト数と復号フレーム数を表示します。受信音声はWebRTCの再生デバイスから出力されます。
+5. 「会議から退出」を押して、正常退出を確認します。
+
+「APIを個別に実行」からJWT生成、認証確認、接続先の解決を試せます。結果と操作ログは画面内に表示します。Client IDとClient Secretは`@AppStorage`で端末に保存・復元します。「保存した認証情報を消去」で削除できます。会議ID・パスコード・JWTは起動中のメモリだけに保持します。バックグラウンド移行時は接続を閉じます。
+
+Debugビルドでは`--prefill-from-environment`起動引数を指定すると、`ZOOM_CLIENT_ID`、`ZOOM_CLIENT_SECRET`、`ZOOM_MEETING_NUMBER`、`ZOOM_MEETING_PASSWORD`を初期入力に使用できます。通常起動では保存済みのClient ID・Client Secretを復元し、会議情報は空欄です。
+
+### コマンドライン
+
 `ZoomProbe`は指定した会議へ参加し、既定2秒後に退出します。`ZOOM_CLIENT_ID`、`ZOOM_CLIENT_SECRET`、`ZOOM_MEETING_NUMBER`、`ZOOM_MEETING_PASSWORD`を環境変数へ設定して実行します。
 
 ```sh
@@ -85,3 +103,26 @@ python3 Scripts/run_live_probe.py
 `ZOOM_HOLD_SECONDS=20`でheartbeatも検証できます。上限は300秒です。成功時は参加と退出の確認を表示し、失敗時は終了コード1、設定不足は2を返します。
 
 出典と調査経緯は[通信調査記録](docs/protocol-research.md)、今回の実会議での証跡は[通信トレース](docs/live-signaling-trace.json)を参照してください。
+
+## メディア（実験中）
+
+Zoom固有のシグナリングはSwiftです。ICE・DTLS・SRTPとコーデックには、Zoom製ではない[stasel/WebRTC 158.0.0](https://github.com/stasel/WebRTC)を使用しています。`ZoomMedia`はiOS/macOS向けです。公式Zoom SDKのバイナリ・JS・WASMはリンクしません。
+
+```swift
+import ZoomMedia
+
+let session = try await client.join(request, credentials: credentials, webRTCMedia: true)
+try await session.waitForAdmission()
+let media = try await MediaSession(meeting: session) // MainActor
+try await media.connect()
+try await media.startCamera()                       // 権限要求後に開始
+try await media.setMicrophoneEnabled(true)
+// フレームを直接入力する場合はsetVideoPublished(true)後にsendVideoFrame(frame)。
+// remoteVideoTracksからRTCVideoRendererへ、remoteAudioTracksは再生の有効/無効を制御。
+media.close()
+try await session.leave()
+```
+
+`connect()`の成功はICE/DTLS接続の成立を示します。相手への到達やデコード成功を保証するものではありません。実会議で合成映像の双方向復号と無音音声の受信・再生統計を確認しました。カメラ・マイクの実機動作は未検証です。生PCMの入出力、動的な受信m-line追加、TURNへの切り替え、自動再接続は未実装です。
+
+`ZOOM_MEDIA_ROUNDTRIP=1 python3 Scripts/run_live_probe.py`は、2人のテスト参加者を接続し、ホストの許可を待ってから合成映像で受信を検証します。カメラ・マイクは使用しません。両参加者で映像の復号・音声の受信と再生サンプル数を確認できなければ終了コード1を返します。実測とライブラリ選定は[メディア調査記録](docs/media-research.md)を参照してください。

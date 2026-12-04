@@ -11,7 +11,7 @@ public struct AuthorizedMeeting: Sendable {
 
 extension Client {
   public func resolveMeeting(
-    _ response: MeetingInfoResponse, request: MeetingJoinRequest
+    _ response: MeetingInfoResponse, request: MeetingJoinRequest, webRTCMedia: Bool = false
   ) async throws -> AuthorizedMeeting {
     guard response.status, case .object(let result) = response.result else {
       throw AuthenticationError.rejected(code: response.errorCode)
@@ -46,14 +46,20 @@ extension Client {
       do {
         var ping = try zoomEndpoint(
           host: host, path: "/wc/ping/\(request.meetingNumber)", scheme: "https")
+        let mediaOption =
+          webRTCMedia
+          ? result["webclientFeatureOptions"]?.stringValue?.reversed().dropFirst(16).first.map(
+            String.init) ?? "0"
+          : "0"
         ping.queryItems = [
           .init(name: "ts", value: timestamp), .init(name: "auth", value: auth),
           .init(name: "rwcToken", value: token), .init(name: "dmz", value: "1"),
-          .init(name: "option", value: "0"), .init(name: "tid", value: tid),
+          .init(name: "option", value: mediaOption), .init(name: "tid", value: tid),
         ]
-        let url = try ping.url.unwrap()
+        let url = try ping.encodedQueryURL()
         let (data, http) = try await httpClient.execute(
-          for: HTTPRequest(method: .get, url: url), from: nil)
+          for: HTTPRequest(method: .get, url: url, headerFields: [.cacheControl: "no-cache"]),
+          from: nil)
         guard (200..<300).contains(http.status.code) else {
           throw CommunicationError.httpStatus(http.status.code)
         }
@@ -66,10 +72,14 @@ extension Client {
           "trackAuth": result["track_auth"]?.stringValue ?? "",
           "mid": meetingID, "tid": tid, "lang": request.language, "ts": timestamp,
           "ZM-CID": UUID().uuidString, "customer_key": "", "cfs": "0", "islch": "1",
-          "browser": "Swift", "as_type": "0", "clientCaps": "0", "clientCapsEx": "0",
-          "clientCaps3": "0", "useWBVideo": "0", "isCamera": "0", "clientOS": "mac",
-          "audioFeature": "0", "supportPS": "0", "jscv": "6.10.5",
+          "browser": "Swift", "as_type": webRTCMedia ? "2" : "0",
+          "clientCaps": webRTCMedia ? "524352" : "0", "clientCapsEx": "2",
+          "clientCaps3": "0", "useWBVideo": webRTCMedia ? "1" : "0", "isCamera": "0",
+          "clientOS": "mac",
+          "audioFeature": webRTCMedia ? "4" : "0", "supportPS": "0", "jscv": "6.10.5",
+          "wccv": "6.10.5", "mpwd": result["passWord"]?.stringValue ?? request.password,
         ]
+        if webRTCMedia { query["useABAudio"] = "3" }
         if let rwcAuth = server["rwcAuth"]?.stringValue {
           query["rwcAuth"] = rwcAuth
         } else {
@@ -89,7 +99,7 @@ extension Client {
           "zak": request.zak.map(JSONValue.string) ?? .null,
           "tk": .string(result["tk"]?.stringValue ?? ""),
         ]
-        return AuthorizedMeeting(endpoint: try endpoint.url.unwrap(), launchParameters: launch)
+        return AuthorizedMeeting(endpoint: try endpoint.encodedQueryURL(), launchParameters: launch)
       } catch is CancellationError { throw CancellationError() } catch {
         try Task.checkCancellation()
         lastError = error
@@ -150,5 +160,15 @@ extension Optional {
   func unwrap() throws -> Wrapped {
     guard let value = self else { throw AuthenticationError.malformedResponse }
     return value
+  }
+}
+
+extension URLComponents {
+  /// Zoom parses query strings as form data, where an unescaped plus is a space.
+  func encodedQueryURL() throws -> URL {
+    var components = self
+    components.percentEncodedQuery = components.percentEncodedQuery?.replacingOccurrences(
+      of: "+", with: "%2B")
+    return try components.url.unwrap()
   }
 }

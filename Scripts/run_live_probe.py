@@ -33,7 +33,7 @@ def main():
             raise ValueError("Set ZOOM_1PASSWORD_ITEM or supply credentials through environment variables")
         result = subprocess.run(
             ["op", "item", "get", item, "--format", "json"],
-            check=True, capture_output=True, text=True,
+            check=True, capture_output=True, text=True, timeout=30,
         )
         fields = {field.get("label"): field.get("value", "")
                   for field in json.loads(result.stdout)["fields"]}
@@ -41,13 +41,13 @@ def main():
         env["ZOOM_CLIENT_SECRET"] = fields["Client Secret"]
     env.pop("ZOOM_INVITATION_URL", None)
     root = Path(__file__).resolve().parent.parent
-    return subprocess.run(["swift", "run", "ZoomProbe"], cwd=root, env=env).returncode
+    return subprocess.run(["swift", "run", "ZoomMediaProbe" if env.get("ZOOM_MEDIA_ROUNDTRIP") == "1" else "ZoomProbe"], cwd=root, env=env).returncode
 
 
 if __name__ == "__main__":
     try:
         sys.exit(main())
-    except (ValueError, KeyError, FileNotFoundError, subprocess.CalledProcessError) as error:
+    except (ValueError, KeyError, FileNotFoundError, subprocess.CalledProcessError, subprocess.TimeoutExpired) as error:
         # Never dump op output, credential values, or the environment on failure.
         print(f"Probe setup failed ({type(error).__name__}). Check input and 1Password sign-in.", file=sys.stderr)
         sys.exit(2)

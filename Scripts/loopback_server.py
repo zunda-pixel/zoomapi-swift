@@ -5,7 +5,7 @@ import hashlib
 import json
 import struct
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from urllib.parse import parse_qs
+from urllib.parse import parse_qs, urlsplit
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -45,7 +45,9 @@ class Handler(BaseHTTPRequestHandler):
         self.wfile.flush()
 
     def do_GET(self):
-        assert self.path in ["/rwg", "/malformed", "/session", "/reject", "/timeout", "/leave-ack", "/leave-close", "/kicked"]
+        path = urlsplit(self.path).path
+        query = parse_qs(urlsplit(self.path).query)
+        assert path in ["/rwg", "/malformed", "/session", "/reject", "/timeout", "/leave-ack", "/leave-close", "/kicked", "/binary-heartbeat", "/waiting", "/admitted", "/inplace", "/roster"]
         key = self.headers["Sec-WebSocket-Key"]
         accept = base64.b64encode(
             hashlib.sha1((key + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11").encode()).digest()
@@ -56,11 +58,11 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Sec-WebSocket-Accept", accept)
         self.end_headers()
         self.connection.settimeout(10)
-        if self.path == "/malformed":
+        if path == "/malformed":
             self.send_frame(1, b"not JSON")
             self.close_connection = True
             return
-        if self.path not in ["/rwg", "/timeout"]:
+        if path not in ["/rwg", "/timeout"]:
             self.send_frame(1, b'{"evt":0,"seq":0}')
             self.send_frame(1, b'{"evt":0,"body":{"status":"READY"}}')
         try:
@@ -83,19 +85,56 @@ class Handler(BaseHTTPRequestHandler):
                 if opcode == 9:
                     self.send_frame(10, data)
                     continue
+                if opcode == 2 and path == "/binary-heartbeat":
+                    assert data == bytes([0, 0, 0, 0, 14, 33, 22, 11])
+                    self.send_frame(1, b'{"evt":4098,"body":{"res":0}}')
+                    continue
                 assert opcode == 1
                 message = json.loads(data)
+                if message.get("evt") == 12303 and path == "/roster":
+                    assert message["body"] == {"subInfoList": [{"id": 2048, "size": 2, "bOn": False}]}
+                    continue
+                if message.get("evt") == 12305 and path == "/roster":
+                    assert message["body"] == {"subIDList": [{"id": 2048}]}
+                    continue
+                if message.get("evt") == 4370 and path == "/inplace":
+                    assert message == {"evt": 4370, "seq": 3}
+                    self.send_frame(1, b'{"evt":4098,"body":{"res":0,"userID":2048,"conID":"admitted-connection"}}')
+                    self.send_frame(1, b'{"evt":7942,"body":{"bHold":false}}')
+                    continue
                 if message.get("evt") == 4301:
                     assert message["body"] == {"sign": "synthetic-token"}
-                    self.send_frame(1, json.dumps({"evt":4098,"body":{"res": 103003 if self.path == "/reject" else 0}}).encode())
+                    if path == "/roster":
+                        name = base64.urlsafe_b64encode("ロボット🧪".encode()).decode().rstrip("=")
+                        self.send_frame(1, b'{"evt":4098,"body":{"res":0,"userID":1024}}')
+                        self.send_frame(1, json.dumps({"evt": 7937, "body": {"add": [{"id": 1024}, {"id": 2048, "dn2": name, "bVideoOn": True}, {"id": 3072}]}}).encode())
+                        self.send_frame(1, b'{"evt":7937,"body":{"update":[{"id":2048,"muted":true}]}}')
+                        self.send_frame(1, b'{"evt":7937,"body":{"remove":[{"id":3072}]}}')
+                        self.send_frame(1, b'{"evt":7942,"body":{"bHold":false}}')
+                        continue
+                    if path == "/inplace":
+                        assert query == {"clientCapsEx": ["2"]}
+                        self.send_frame(1, b'{"evt":4098,"body":{"res":0,"userID":1024,"conID":"waiting-connection"}}')
+                        self.send_frame(1, b'{"evt":7937,"body":{"add":[{"id":1024,"bHold":true}]}}')
+                        self.send_frame(1, b'{"evt":7942,"body":{"bHold":false}}')
+                        self.send_frame(1, b'{"evt":7939,"body":{"reason":5,"subReason":1}}')
+                        continue
+                    if path in ["/waiting", "/admitted"]:
+                        self.send_frame(1, json.dumps({"evt": 4098, "body": {"res": 0, "userID": 1024, "conID": "synthetic-media-token", "mn": "123456789", "svcUrl": "rwg.zoom.us"}}).encode())
+                        self.send_frame(1, json.dumps({"evt": 7937, "body": {"add": [{"id": 1024, "bHold": path == "/waiting"}]}}).encode())
+                        continue
+                    if path == "/binary-heartbeat":
+                        self.send_frame(2, bytes([0, 0, 0, 0, 14, 33, 22, 11]))
+                        continue
+                    self.send_frame(1, json.dumps({"evt":4098,"body":{"res": 103003 if path == "/reject" else 0}}).encode())
                     continue
-                if message.get("evt") == 4103 and self.path in ["/session", "/kicked"]:
-                    self.send_frame(1, json.dumps({"evt":7939,"body":{"reason":7 if self.path == "/kicked" else 1,"subReason":0}}).encode())
+                if message.get("evt") == 4103 and path in ["/session", "/kicked", "/binary-heartbeat", "/waiting", "/admitted", "/inplace", "/roster"]:
+                    self.send_frame(1, json.dumps({"evt":7939,"body":{"reason":7 if path == "/kicked" else 1,"subReason":0}}).encode())
                     continue
-                if message.get("evt") == 4103 and self.path == "/leave-ack":
+                if message.get("evt") == 4103 and path == "/leave-ack":
                     self.send_frame(1, b'{"evt":4104,"body":{"res":0}}')
                     continue
-                if message.get("evt") == 4103 and self.path == "/leave-close":
+                if message.get("evt") == 4103 and path == "/leave-close":
                     self.send_frame(8, struct.pack("!H", 1000))
                     break
                 self.send_frame(1, data)

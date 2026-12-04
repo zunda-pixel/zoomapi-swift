@@ -14,6 +14,18 @@ let swiftSettings: [SwiftSetting] = [
   .treatAllWarnings(as: .error),
 ]
 
+#if os(macOS)
+  let mediaPackages: [Package.Dependency] = [
+    .package(url: "https://github.com/stasel/WebRTC.git", exact: "158.0.0")
+  ]
+  let webRTCDependencies: [Target.Dependency] = [
+    .product(name: "WebRTC", package: "WebRTC", condition: .when(platforms: [.iOS, .macOS]))
+  ]
+#else
+  let mediaPackages: [Package.Dependency] = []
+  let webRTCDependencies: [Target.Dependency] = []
+#endif
+
 let package = Package(
   name: "zoom-swift",
   platforms: [
@@ -22,12 +34,14 @@ let package = Package(
   ],
   products: [
     .executable(name: "ZoomProbe", targets: ["ZoomProbe"]),
+    .library(name: "ZoomMedia", targets: ["ZoomMedia"]),
+    .executable(name: "ZoomMediaProbe", targets: ["ZoomMediaProbe"]),
     .library(
       name: "ZoomAPI",
       targets: ["ZoomAPI"]
     ),
   ],
-  dependencies: [
+  dependencies: mediaPackages + [
     .package(url: "https://github.com/vapor/jwt-kit.git", from: "5.9.1"),
     .package(url: "https://github.com/apple/swift-algorithms.git", from: "1.2.0"),
     .package(url: "https://github.com/apple/swift-async-algorithms.git", from: "1.0.0"),
@@ -41,6 +55,12 @@ let package = Package(
   ],
   targets: [
     .executableTarget(name: "ZoomProbe", dependencies: ["ZoomAPI"], swiftSettings: swiftSettings),
+    .executableTarget(
+      name: "ZoomMediaProbe",
+      dependencies: ["ZoomAPI", "ZoomMedia"] + webRTCDependencies),
+    .target(
+      name: "ZoomMedia",
+      dependencies: ["ZoomAPI"] + webRTCDependencies),
     .target(
       name: "ZoomAPI",
       dependencies: [
@@ -57,6 +77,7 @@ let package = Package(
       ],
       swiftSettings: swiftSettings,
     ),
+    .testTarget(name: "ZoomMediaTests", dependencies: ["ZoomMedia"]),
     .testTarget(
       name: "ZoomAPITests",
       dependencies: ["ZoomAPI"],
