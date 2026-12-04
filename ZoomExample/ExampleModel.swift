@@ -521,15 +521,15 @@ final class ExampleModel {
         do {
           if cameraRequested {
             let preview = WaitingCamera()
-            waitingCamera = preview
             try await preview.start()
             guard mediaOperationID == operationID else {
               await preview.stop()
               return
             }
-            if !cameraRequested {
+            if cameraRequested {
+              waitingCamera = preview
+            } else {
               await preview.stop()
-              if waitingCamera === preview { waitingCamera = nil }
             }
           } else if let preview = waitingCamera {
             await preview.stop()
