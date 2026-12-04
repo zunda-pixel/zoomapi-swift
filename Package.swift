@@ -25,7 +25,7 @@ let package = Package(
     .library(
       name: "ZoomAPI",
       targets: ["ZoomAPI"]
-    )
+    ),
   ],
   dependencies: [
     .package(url: "https://github.com/vapor/jwt-kit.git", from: "5.9.1"),
