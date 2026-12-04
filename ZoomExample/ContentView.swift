@@ -10,7 +10,6 @@ struct ContentView: View {
   @AppStorage("zoom.clientID") private var storedClientID = ""
   @AppStorage("zoom.clientSecret") private var storedClientSecret = ""
   @State private var model = ExampleModel()
-  @State private var showJWT = false
   @State private var showAdvanced = false
   @Environment(\.scenePhase) private var scenePhase
 
@@ -33,10 +32,9 @@ struct ContentView: View {
         credentialsSection
         meetingSection
         actionsSection
-        resultSection
-        eventsSection
       }
       .formStyle(.grouped)
+      .scrollDismissesKeyboard(.immediately)
       .navigationTitle("Zoom Example")
       .task {
         if model.input.clientID.isEmpty {
@@ -60,7 +58,6 @@ struct ContentView: View {
       .onChange(of: model.input.clientID) { storedClientID = model.input.clientID }
       .onChange(of: model.input.clientSecret) { storedClientSecret = model.input.clientSecret }
       .onChange(of: model.input) {
-        showJWT = false
         model.invalidatePreparedResults()
       }
       .onChange(of: scenePhase) { _, phase in
@@ -160,19 +157,6 @@ struct ContentView: View {
           model.meetingPresentation = ExampleModel.MeetingPresentation()
         }
       }
-      DisclosureGroup("APIを個別に実行") {
-        Button("JWTを生成", systemImage: "key") { model.run(.jwt) }
-          .disabled(model.isBusy || model.hasActiveSession || !model.canSign)
-          .accessibilityIdentifier("generateJWT")
-        Button("認証を確認", systemImage: "checkmark.shield") { model.run(.authenticate) }
-          .disabled(model.isBusy || model.hasActiveSession || !model.canConnect)
-          .accessibilityIdentifier("authenticate")
-        Button("接続先を解決", systemImage: "point.3.connected.trianglepath.dotted") {
-          model.run(.resolve)
-        }
-        .disabled(model.isBusy || model.hasActiveSession || !model.canConnect)
-        .accessibilityIdentifier("resolveMeeting")
-      }
       if model.isBusy {
         Button("操作をキャンセル", systemImage: "xmark.circle", action: model.cancel)
       }
@@ -187,51 +171,6 @@ struct ContentView: View {
     }
   }
 
-  @ViewBuilder private var resultSection: some View {
-    if !model.resultTitle.isEmpty {
-      Section("実行結果") {
-        Text(model.resultTitle).font(.headline)
-        DisclosureGroup("レスポンスを表示") {
-          Text(model.resultText)
-            .font(.caption.monospaced()).textSelection(.enabled)
-        }
-        if !model.jwt.isEmpty {
-          DisclosureGroup("JWTのペイロード") {
-            Text(model.jwtClaims).font(.caption.monospaced()).textSelection(.enabled)
-          }
-          Toggle("生成したJWTを表示", isOn: $showJWT)
-          if showJWT {
-            Text(model.jwt).font(.caption.monospaced()).textSelection(.enabled).privacySensitive()
-          }
-        }
-      }
-    }
-  }
-
-  private var eventsSection: some View {
-    Section {
-      if model.events.isEmpty {
-        Text("実行した操作と結果がここに表示されます。")
-          .foregroundStyle(.secondary)
-      }
-      ForEach(model.events) { event in
-        VStack(alignment: .leading, spacing: 4) {
-          Label(
-            event.message,
-            systemImage: event.isError ? "exclamationmark.circle" : "checkmark.circle"
-          )
-          .foregroundStyle(event.isError ? Color.red : Color.primary)
-          Text(event.date, format: .dateTime.hour().minute().second())
-            .font(.caption).foregroundStyle(.secondary)
-        }
-      }
-      if !model.events.isEmpty { Button("ログを消去", action: model.clearEvents) }
-    } header: {
-      Text("操作ログ")
-    } footer: {
-      Text("レスポンス内のトークンやパスコードは非表示にしています。")
-    }
-  }
 }
 
 private struct VerbatimInput: ViewModifier {

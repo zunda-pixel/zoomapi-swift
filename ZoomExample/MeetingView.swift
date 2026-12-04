@@ -25,8 +25,8 @@ struct MeetingView: View {
         }
         stage.frame(maxWidth: .infinity, maxHeight: .infinity)
         #if canImport(WebRTC)
-          if model.cameraEnabled, let media = model.media {
-            VideoPreview(track: media.localVideoTrack)
+          if model.admission != .waiting, let track = localPreviewTrack {
+            VideoPreview(track: track)
               .frame(width: 128, height: 96)
               .clipShape(.rect(cornerRadius: 12))
               .overlay(alignment: .bottomLeading) {
@@ -35,7 +35,7 @@ struct MeetingView: View {
               .accessibilityLabel("自分のカメラ映像")
           }
           if !isAdmitted {
-            Text("カメラ・マイクの設定は入室後に適用されます。")
+            Text("カメラは自分だけに表示されます。映像・音声の送信は入室後に開始します。")
               .font(.footnote).foregroundStyle(.secondary)
               .multilineTextAlignment(.center).padding(.horizontal)
           } else if model.media?.state == .failed {
@@ -85,12 +85,35 @@ struct MeetingView: View {
     .interactiveDismissDisabled()
   }
 
+  #if canImport(WebRTC)
+    private var localPreviewTrack: RTCVideoTrack? {
+      guard model.cameraRequested else { return nil }
+      if model.cameraEnabled { return model.media?.localVideoTrack }
+      guard model.waitingCamera?.track.isEnabled == true else { return nil }
+      return model.waitingCamera?.track
+    }
+  #endif
+
   @ViewBuilder private var stage: some View {
     if model.admission == .waiting {
-      ContentUnavailableView {
-        Label("待機中", systemImage: "person.crop.circle.badge.clock")
-      } description: {
-        Text("ホストが入室を許可するまでお待ちください。")
+      ZStack(alignment: .bottom) {
+        #if canImport(WebRTC)
+          if let track = localPreviewTrack {
+            VideoPreview(track: track)
+              .accessibilityLabel("自分のカメラ映像")
+              .accessibilityIdentifier("waitingCameraPreview")
+          }
+        #endif
+        VStack(spacing: 8) {
+          Label("待機中", systemImage: "person.crop.circle.badge.clock")
+            .font(.title2.bold())
+          Text("ホストが入室を許可するまでお待ちください。")
+            .font(.callout)
+        }
+        .multilineTextAlignment(.center)
+        .padding()
+        .frame(maxWidth: .infinity)
+        .background(.black.opacity(0.7))
       }
       .accessibilityIdentifier("meetingWaiting")
     } else if isAdmitted {

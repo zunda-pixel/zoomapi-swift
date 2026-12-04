@@ -59,6 +59,7 @@ final class ExampleModel {
   }
 
   #if canImport(WebRTC)
+    private(set) var waitingCamera: WaitingCamera?
     private(set) var media: MediaSession?
     private(set) var mediaBusy = false
     private(set) var cameraEnabled = false
@@ -399,7 +400,10 @@ final class ExampleModel {
     func toggleCamera() {
       errorMessage = nil
       cameraRequested.toggle()
-      if !cameraRequested { media?.localVideoTrack.isEnabled = false }
+      if !cameraRequested {
+        media?.localVideoTrack.isEnabled = false
+        waitingCamera?.track.isEnabled = false
+      }
       reconcileMeetingMedia()
     }
 
@@ -417,7 +421,12 @@ final class ExampleModel {
     }
 
     private func reconcileMeetingMedia() {
-      guard meetingPresentation != nil, !mediaBusy, !isBusy, !isExitingMeeting,
+      guard meetingPresentation != nil, !mediaBusy, !isExitingMeeting else { return }
+      if admission != .admitted {
+        reconcileWaitingCamera()
+        return
+      }
+      guard !isBusy,
         sessionState == .joined, admission == .admitted, let session,
         media == nil || media?.state == .connected
       else { return }
@@ -437,6 +446,12 @@ final class ExampleModel {
           }
         }
         do {
+          if let preview = waitingCamera {
+            await preview.stop()
+            try Task.checkCancellation()
+            if waitingCamera === preview { waitingCamera = nil }
+          }
+          try Task.checkCancellation()
           let stream: MediaSession
           if let media {
             stream = media
@@ -491,11 +506,54 @@ final class ExampleModel {
       }
     }
 
+    private func reconcileWaitingCamera() {
+      guard cameraRequested != (waitingCamera != nil) else { return }
+      mediaBusy = true
+      let operationID = UUID()
+      mediaOperationID = operationID
+      mediaTask = Task {
+        defer {
+          if mediaOperationID == operationID {
+            mediaBusy = false
+            mediaTask = nil
+          }
+        }
+        do {
+          if cameraRequested {
+            let preview = WaitingCamera()
+            waitingCamera = preview
+            try await preview.start()
+            guard mediaOperationID == operationID else {
+              await preview.stop()
+              return
+            }
+            if !cameraRequested {
+              await preview.stop()
+              if waitingCamera === preview { waitingCamera = nil }
+            }
+          } else if let preview = waitingCamera {
+            await preview.stop()
+            if waitingCamera === preview { waitingCamera = nil }
+          }
+        } catch {
+          guard mediaOperationID == operationID else { return }
+          waitingCamera = nil
+          cameraRequested = false
+          if !Task.isCancelled { errorMessage = Self.message(for: error) }
+        }
+      }
+    }
+
     func stopMedia(preservePreferences: Bool = false) {
       mediaOperationID = UUID()
       mediaTask?.cancel()
       mediaTask = nil
       mediaBusy = false
+      if let preview = waitingCamera {
+        preview.track.isEnabled = false
+        Task { await preview.stop() }
+        waitingCamera = nil
+      }
       media?.close()
       media = nil
       remoteVideoByParticipant = [:]
