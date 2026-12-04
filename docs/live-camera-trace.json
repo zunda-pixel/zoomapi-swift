@@ -1,0 +1,16 @@
+{
+  "date": "2026-12-04",
+  "device": "physical iPhone Duo",
+  "verification": "Camera frames captured and encoded; actual video visually confirmed in the macOS Zoom host",
+  "camera_frames_captured": 845,
+  "non_black_sample_windows": 57,
+  "sampling": "Nine luma points every 15 frames, without retaining image data",
+  "capture_running": true,
+  "capture_interrupted": false,
+  "local_video_track_enabled": true,
+  "video_frames_encoded": 843,
+  "video_bytes_sent": 186523,
+  "original_black_screen_reproduced": false,
+  "original_black_screen_cause": "Undetermined; conference ended during additional reproduction",
+  "media_recorded": false
+}

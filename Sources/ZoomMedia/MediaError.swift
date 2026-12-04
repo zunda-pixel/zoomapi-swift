@@ -9,5 +9,7 @@ public enum MediaError: Error, Sendable, Equatable {
   case disconnected
   case permissionDenied
   case captureInProgress
+  case cameraFramesUnavailable
+  case cameraInterrupted
   case cameraUnavailable
 }

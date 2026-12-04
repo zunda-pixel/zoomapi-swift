@@ -310,6 +310,13 @@ final class ExampleModel {
           switch media.state {
           case .connected:
             let stats = await media.statistics()
+            #if DEBUG
+              if cameraRequested {
+                print(
+                  "[Camera] captured=\(stats.cameraFramesCaptured) nonBlack=\(stats.cameraNonBlackSamples) running=\(stats.cameraCaptureRunning) interrupted=\(stats.cameraCaptureInterrupted) enabled=\(media.localVideoTrack.isEnabled) encoded=\(stats.videoFramesEncoded) sent=\(stats.videoBytesSent)"
+                )
+              }
+            #endif
             lastDecodedFrames = stats.videoFramesDecoded
             receivedVideoReady =
               subscribedVideoID != nil && subscribedVideoID == Int64(subscribeUserID)
@@ -602,6 +609,8 @@ final class ExampleModel {
   private static func message(for error: any Error) -> String {
     switch error {
     case MediaError.permissionDenied: "カメラまたはマイクのアクセスが許可されていません。"
+    case MediaError.cameraFramesUnavailable: "カメラの映像を取得できません。端末のカメラ利用状況を確認して、再度オンにしてください。"
+    case MediaError.cameraInterrupted: "カメラが中断されています。他のカメラ利用や端末の画面共有を終了して、再度オンにしてください。"
     case MediaError.cameraUnavailable: "利用できるカメラがありません。"
     case MediaError.captureInProgress: "カメラの操作が完了するまでお待ちください。"
     case MediaError.timedOut: "メディア接続がタイムアウトしました。"

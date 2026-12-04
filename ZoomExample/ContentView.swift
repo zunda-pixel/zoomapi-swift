@@ -37,6 +37,12 @@ struct ContentView: View {
         } else {
           storedClientSecret = model.input.clientSecret
         }
+        #if DEBUG && canImport(WebRTC)
+          if ProcessInfo.processInfo.arguments.contains("--camera-probe") {
+            model.run(.join)
+            model.toggleCamera()
+          }
+        #endif
         await model.monitorSession()
       }
       .onChange(of: model.input.clientID) { storedClientID = model.input.clientID }

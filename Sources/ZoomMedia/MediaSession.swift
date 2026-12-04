@@ -22,6 +22,7 @@
     private var urlSession: URLSession?
     private var reader: Task<Void, Never>?
     private var camera: RTCCameraVideoCapturer?
+    private var captureRelay: CameraCaptureRelay?
     private var cameraStarting = false
     private var cameraGeneration = UUID()
     private var microphoneGeneration = UUID()
@@ -325,7 +326,9 @@
             < abs(CMVideoFormatDescriptionGetDimensions($1.formatDescription).width - 640)
         })
       else { throw MediaError.cameraUnavailable }
-      let capturer = RTCCameraVideoCapturer(delegate: videoSource)
+      let relay = CameraCaptureRelay(source: videoSource)
+      captureRelay = relay
+      let capturer = RTCCameraVideoCapturer(delegate: relay)
       camera = capturer
       let maximumFPS = format.videoSupportedFrameRateRanges.map(\.maxFrameRate).max() ?? 15
       do {
@@ -335,6 +338,18 @@
           { error in
             if let error { continuation.resume(throwing: error) } else { continuation.resume() }
           }
+        }
+        let captureDeadline = ContinuousClock.now.advanced(by: .seconds(5))
+        while relay.snapshot.frames == 0 {
+          try Task.checkCancellation()
+          guard cameraGeneration == generation else { throw CancellationError() }
+          #if os(iOS)
+            if capturer.captureSession.isInterrupted { throw MediaError.cameraInterrupted }
+          #endif
+          guard ContinuousClock.now < captureDeadline else {
+            throw MediaError.cameraFramesUnavailable
+          }
+          try await Task.sleep(for: .milliseconds(50))
         }
         try Task.checkCancellation()
         guard cameraGeneration == generation else { throw CancellationError() }
@@ -383,6 +398,10 @@
     }
 
     public struct Statistics: Sendable {
+      public var cameraFramesCaptured: Int = 0
+      public var cameraNonBlackSamples: Int = 0
+      public var cameraCaptureRunning = false
+      public var cameraCaptureInterrupted = false
       public var videoBytesSent: UInt64 = 0
       public var videoBytesReceived: UInt64 = 0
       public var audioBytesSent: UInt64 = 0
@@ -394,9 +413,20 @@
     }
 
     public func statistics() async -> Statistics {
-      await withCheckedContinuation { continuation in
+      let captured = captureRelay?.snapshot
+      let running = camera?.captureSession.isRunning ?? false
+      #if os(iOS)
+        let interrupted = camera?.captureSession.isInterrupted ?? false
+      #else
+        let interrupted = false
+      #endif
+      return await withCheckedContinuation { continuation in
         peer.statistics { report in
           var result = Statistics()
+          result.cameraFramesCaptured = captured?.frames ?? 0
+          result.cameraNonBlackSamples = captured?.nonBlackSamples ?? 0
+          result.cameraCaptureRunning = running
+          result.cameraCaptureInterrupted = interrupted
           for item in report.statistics.values {
             let values = item.values
             let kind = values["kind"] as? String ?? values["mediaType"] as? String
