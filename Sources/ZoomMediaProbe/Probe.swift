@@ -29,16 +29,13 @@
         httpConfiguration.timeoutIntervalForResource = 60
         let client = MeetingClient(httpClient: URLSession(configuration: httpConfiguration))
         let credentials = try MeetingJWT(clientID: id, clientSecret: secret)
-        for index in 0..<2 {
+        let peerCount = env["ZOOM_MULTI_VIDEO"] == "1" ? 3 : 2
+        for index in 0..<peerCount {
           let request = MeetingJoinRequest(
             meetingNumber: number, displayName: "Swift media probe \(index + 1)",
             password: env["ZOOM_MEETING_PASSWORD"] ?? "")
           log("Peer \(index + 1) authorizing")
-          let info = try await client.authenticate(request, credentials: credentials)
-          log("Peer \(index + 1) authorized")
-          let route = try await client.resolveMeeting(info, request: request, webRTCMedia: true)
-          log("Peer \(index + 1) route resolved")
-          let session = try await MeetingSession.join(route)
+          let session = try await client.join(request, credentials: credentials, webRTCMedia: true)
           sessions.append(session)
           let ownID = try await session.ownUserID()
           Task {
@@ -76,7 +73,7 @@
             }
           }
         }
-        log("Both participants registered; waiting for host admission")
+        log("All participants registered; waiting for host admission")
         for index in sessions.indices {
           let session = sessions[index]
           try await session.waitForAdmission(timeout: .seconds(180))
@@ -88,13 +85,17 @@
           try await stream.connect()
           log("Peer \(index + 1) ICE/DTLS connected")
         }
-        let receivers = media.map { _ in VideoReceiver() }
-        for index in media.indices {
-          for track in media[index].remoteVideoTracks { track.add(receivers[index]) }
-        }
+        var participantIDs: [Int64] = []
+        for session in sessions { participantIDs.append(try await session.ownUserID()) }
+        var receivers = media.map { _ in [Int64: VideoReceiver]() }
+        var attachedTracks = media.map { _ in [Int64: RTCVideoTrack]() }
+        var previousCounts = media.map { _ in [Int64: Int]() }
+        var concurrentWindows = 0
         defer {
           for index in media.indices {
-            for track in media[index].remoteVideoTracks { track.remove(receivers[index]) }
+            for (id, track) in attachedTracks[index] {
+              if let receiver = receivers[index][id] { track.remove(receiver) }
+            }
           }
         }
         // Empty audio senders exercise silent RTP without requesting microphone capture.
@@ -103,8 +104,10 @@
           try await media[index].setVideoPublished(true)
         }
         try await Task.sleep(for: .seconds(1))
-        try await sessions[1].subscribeVideo(userID: sessions[0].ownUserID())
-        try await sessions[0].subscribeVideo(userID: sessions[1].ownUserID())
+        for index in sessions.indices {
+          try await media[index].setVideoSubscriptions(
+            Set(participantIDs.enumerated().filter { $0.offset != index }.map(\.element)))
+        }
         var pool: CVPixelBufferPool?
         let attributes: [String: Any] = [
           kCVPixelBufferWidthKey as String: 640,
@@ -117,15 +120,29 @@
           let pool
         else { throw MediaError.unavailable }
         let context = CIContext()
-        for frameNumber in 0..<300 {
+        let holdSeconds = min(120, max(0, Double(env["ZOOM_HOLD_SECONDS"] ?? "0") ?? 0))
+        let frameCount = max(peerCount == 3 ? 450 : 300, Int(holdSeconds * 15))
+        for frameNumber in 0..<frameCount {
           for index in media.indices {
+            for (id, track) in media[index].remoteVideoTracksByParticipant
+            where participantIDs.contains(id) {
+              if attachedTracks[index][id] !== track {
+                if let old = attachedTracks[index][id], let receiver = receivers[index][id] {
+                  old.remove(receiver)
+                }
+                let receiver = VideoReceiver()
+                receivers[index][id] = receiver
+                attachedTracks[index][id] = track
+                track.add(receiver)
+              }
+            }
             var buffer: CVPixelBuffer?
             guard CVPixelBufferPoolCreatePixelBuffer(nil, pool, &buffer) == kCVReturnSuccess,
               let buffer
             else { throw MediaError.unavailable }
             let color = CIColor(
               red: index == 0 ? 1 : 0, green: index == 1 ? 1 : 0,
-              blue: frameNumber % 30 < 15 ? 1 : 0)
+              blue: peerCount == 3 ? (index == 2 ? 1 : 0) : (frameNumber % 30 < 15 ? 1 : 0))
             context.render(
               CIImage(color: color).cropped(to: CGRect(x: 0, y: 0, width: 640, height: 360)),
               to: buffer)
@@ -133,6 +150,18 @@
               buffer: RTCCVPixelBuffer(pixelBuffer: buffer), rotation: ._0,
               timeStampNs: Int64(clamping: DispatchTime.now().uptimeNanoseconds))
             try media[index].sendVideoFrame(frame)
+          }
+          if frameNumber % 30 == 29 {
+            var allAdvancing = true
+            for index in media.indices {
+              for other in media.indices where other != index {
+                let id = participantIDs[other]
+                let count = receivers[index][id]?.frames ?? 0
+                if count <= (previousCounts[index][id] ?? 0) { allAdvancing = false }
+                previousCounts[index][id] = count
+              }
+            }
+            if allAdvancing { concurrentWindows += 1 }
           }
           try await Task.sleep(for: .milliseconds(67))
         }
@@ -142,15 +171,24 @@
             "Peer \(index + 1): video sent=\(stats.videoBytesSent), received=\(stats.videoBytesReceived), encoded=\(stats.videoFramesEncoded), decoded=\(stats.videoFramesDecoded), audio sent=\(stats.audioBytesSent), received=\(stats.audioBytesReceived), samples received=\(stats.audioSamplesReceived), played=\(stats.audioSamplesPlayed)"
           )
         }
-        let first = await media[0].statistics()
-        let second = await media[1].statistics()
-        for (index, receiver) in receivers.enumerated() {
-          log("Peer \(index + 1): colored video frames=\(receiver.coloredFrames)")
+        verified = concurrentWindows >= 2
+        for index in media.indices {
+          let stats = await media[index].statistics()
+          verified =
+            verified && stats.videoFramesDecoded > 0 && stats.audioBytesReceived > 0
+            && stats.audioSamplesPlayed > 0
+          for other in media.indices where other != index {
+            let receiver = receivers[index][participantIDs[other]]
+            let frames = receiver?.frames ?? 0
+            let matching = receiver?.frames(forSourceIndex: other) ?? 0
+            log(
+              "Peer \(index + 1) source \(other + 1): frames=\(frames), matching color=\(matching)")
+            verified =
+              verified && frames >= 30
+              && (peerCount == 3 ? matching * 10 >= frames * 9 : (receiver?.coloredFrames ?? 0) > 0)
+          }
         }
-        verified =
-          [first, second].allSatisfy {
-            $0.videoFramesDecoded > 0 && $0.audioBytesReceived > 0 && $0.audioSamplesPlayed > 0
-          } && receivers.allSatisfy { $0.coloredFrames > 0 }
+        log("Concurrent receive windows: \(concurrentWindows)")
         log(
           verified
             ? "Bidirectional video decoded and audio playout verified"

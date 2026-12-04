@@ -8,6 +8,7 @@ import ZoomMedia
 
 struct MeetingView: View {
   @Bindable var model: ExampleModel
+  @State private var visibleParticipantID: Int64?
 
   private var isAdmitted: Bool {
     model.sessionState == .joined && model.admission == .admitted
@@ -145,22 +146,24 @@ struct MeetingView: View {
       } else {
         ParticipantCarousel(
           participantIDs: model.participants.map(\.id),
-          visibleID: Binding(
-            get: { Int64(model.subscribeUserID) },
-            set: { if let id = $0 { model.selectParticipant(id) } }
-          )
+          visibleID: $visibleParticipantID
         ) {
           ForEach(model.participants) { participant in
             ParticipantTile(
               name: participant.displayName,
               isMuted: participant.isMuted,
               isVideoOn: participant.isVideoOn,
-              track: model.selectedParticipant?.id == participant.id && model.receivedVideoReady
-                ? model.receivedVideo.first : nil
+              track: model.videoReadyParticipants.contains(participant.id)
+                ? model.remoteVideoByParticipant[participant.id] : nil
             )
             .containerRelativeFrame(.horizontal)
             .frame(maxHeight: .infinity)
             .id(participant.id)
+          }
+        }
+        .onChange(of: model.participants.map(\.id), initial: true) { _, ids in
+          if visibleParticipantID.map({ ids.contains($0) }) != true {
+            visibleParticipantID = ids.first
           }
         }
       }

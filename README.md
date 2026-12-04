@@ -79,7 +79,7 @@ python3 Scripts/test_loopback.py
 1. Client ID、Client Secret、会議ID、パスコード、表示名を入力します。招待URLから会議情報を取り込むこともできます。
 2. 「会議に参加」を押すと全画面の会議画面を表示します。待機室では「待機中」と表示し、ホストの許可を待ちます。
 3. 下部ツールバーでカメラ・マイクのオン／オフを選びます。初期状態はオフです。待機中に選んだ設定は入室後に適用し、初回はOSの権限を要求します。
-4. 入室許可後はメディアへ自動接続し、相手の映像を購読します。映像が届くまでは名前付きのアイコンを表示し、相手がカメラをオフにするとアイコンへ戻ります。自分以外の参加者を横スクロールで並べ、各タイルの左下に名前を表示します。横にスワイプすると、その参加者の映像へ自動で切り替わります。受信音声はWebRTCの再生デバイスから出力されます。
+4. 入室許可後はメディアへ自動接続し、相手の映像を購読します。映像が届くまでは名前付きのアイコンを表示し、相手がカメラをオフにするとアイコンへ戻ります。自分以外の参加者を横スクロールで並べ、各タイルの左下に名前を表示します。参加者ごとに映像を同時受信し、画面外のタイルも購読を維持します。横スクロールは表示位置だけを変えます。受信音声はWebRTCの再生デバイスから出力されます。
 5. ナビゲーションツールバーの「退出」で会議を退出して画面を閉じます。接続準備中や待機中にも退出できます。
 
 「APIを個別に実行」からJWT生成、認証確認、接続先の解決を試せます。結果と操作ログは画面内に表示します。Client IDとClient Secretは`@AppStorage`で端末に保存・復元します。「保存した認証情報を消去」で削除できます。会議ID・パスコード・JWTは起動中のメモリだけに保持します。バックグラウンド移行時は接続を閉じます。
@@ -118,11 +118,18 @@ try await media.connect()
 try await media.startCamera()                       // 権限要求後に開始
 try await media.setMicrophoneEnabled(true)
 // フレームを直接入力する場合はsetVideoPublished(true)後にsendVideoFrame(frame)。
-// remoteVideoTracksからRTCVideoRendererへ、remoteAudioTracksは再生の有効/無効を制御。
+let ownID = try await session.ownUserID()
+let remoteParticipants = await session.participants.values.filter { $0.id != ownID && $0.isVideoOn }
+try await media.setVideoSubscriptions(Set(remoteParticipants.map(\.id)))
+// remoteVideoTracksByParticipant[participantID]を対応するタイルのRTCVideoRendererへ。
+// 参加者やカメラ状態の更新時に購読集合も更新します。スクロールによる購読解除は不要。
+// remoteAudioTracksは再生の有効/無効を制御。
 media.close()
 try await session.leave()
 ```
 
-`connect()`の成功はICE/DTLS接続の成立を示します。相手への到達やデコード成功を保証するものではありません。実会議で合成映像の双方向復号と無音音声の受信・再生統計を確認しました。実機iPhoneのカメラ映像をMacのZoomへ送信できることは確認済みです。初回権限許可・黒画面の再現条件・実機マイクは未検証です。生PCMの入出力、動的な受信m-line追加、TURNへの切り替え、自動再接続は未実装です。
+`connect()`の成功はICE/DTLS接続の成立を示します。相手への到達やデコード成功を保証するものではありません。実会議で合成映像の双方向復号と無音音声の受信・再生統計を確認しました。実機iPhoneのカメラ映像をMacのZoomへ送信できることは確認済みです。初回権限許可・黒画面の再現条件・実機マイクは未検証です。生PCMの入出力、TURNへの切り替え、自動再接続は未実装です。動的な受信m-line追加と参加者ごとの映像購読に対応し、3クライアントがそれぞれ他の2人の映像を同時受信できることを確認しました。
 
 `ZOOM_MEDIA_ROUNDTRIP=1 python3 Scripts/run_live_probe.py`は、2人のテスト参加者を接続し、ホストの許可を待ってから合成映像で受信を検証します。カメラ・マイクは使用しません。両参加者で映像の復号・音声の受信と再生サンプル数を確認できなければ終了コード1を返します。実測とライブラリ選定は[メディア調査記録](docs/media-research.md)を参照してください。
+
+複数映像の検証は`ZOOM_MULTI_VIDEO=1 ZOOM_MEDIA_ROUNDTRIP=1 python3 Scripts/run_live_probe.py`で実行できます。3人の参加者を入室許可すると、それぞれが他の2人の映像を同時に受信し、参加者別の色とフレーム数を検査します。[検証記録](docs/live-multivideo-trace.json)も参照してください。

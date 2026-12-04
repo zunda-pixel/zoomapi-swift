@@ -64,13 +64,10 @@ final class ExampleModel {
     private(set) var cameraEnabled = false
     private(set) var microphoneEnabled = false
     private(set) var mediaStatus = "未接続"
-    private(set) var receivedVideo: [RTCVideoTrack] = []
-    var subscribeUserID = ""
+    private(set) var remoteVideoByParticipant: [Int64: RTCVideoTrack] = [:]
     private(set) var cameraRequested = false
     private(set) var microphoneRequested = false
-    private(set) var receivedVideoReady = false
-    private var decodedFrameBaseline: UInt64 = 0
-    private var lastDecodedFrames: UInt64 = 0
+    private(set) var videoReadyParticipants: Set<Int64> = []
     private var mediaOperationID = UUID()
   #endif
 
@@ -80,7 +77,6 @@ final class ExampleModel {
   var input = Input()
   private(set) var operation: Operation?
   private(set) var participants: [MeetingParticipant] = []
-  @ObservationIgnored private var subscribedVideoID: Int64?
   private(set) var admission: MeetingAdmission = .unknown
   private(set) var sessionState: MeetingSessionState?
   private(set) var jwt = ""
@@ -280,21 +276,35 @@ final class ExampleModel {
     }
     if selected == .resolve { return }
     guard let route else { return }
+    let authorization = info
     // A route may be single-use or expire. Retry through authorization after any join attempt.
     self.route = nil
     info = nil
     await session?.close()
     session = nil
-    let joined = try await MeetingSession.join(route)
+    var candidate = route
+    var excluded: Set<String> = []
+    var joinedSession: MeetingSession?
+    for _ in 0..<8 {
+      do {
+        joinedSession = try await MeetingSession.join(candidate)
+        break
+      } catch MeetingSessionError.webRTCUnavailable {
+        guard let authorization, let host = candidate.signalingHost else {
+          throw MeetingSessionError.webRTCUnavailable
+        }
+        excluded.insert(host.lowercased())
+        record("WebRTC対応の接続先へ切り替えています。")
+        candidate = try await client.resolveMeeting(
+          authorization, request: request, webRTCMedia: true, excludingRWGHosts: excluded)
+      }
+    }
+    guard let joined = joinedSession else { throw MeetingSessionError.webRTCUnavailable }
     if Task.isCancelled {
       await joined.close()
       throw CancellationError()
     }
     session = joined
-    subscribedVideoID = nil
-    #if canImport(WebRTC)
-      subscribeUserID = ""
-    #endif
     sessionState = await joined.state
     admission = await joined.admission
     resultTitle = "会議に参加しました"
@@ -306,7 +316,7 @@ final class ExampleModel {
       await refreshSessionState()
       #if canImport(WebRTC)
         if let media {
-          receivedVideo = media.remoteVideoTracks
+          remoteVideoByParticipant = media.remoteVideoTracksByParticipant
           switch media.state {
           case .connected:
             let stats = await media.statistics()
@@ -317,11 +327,11 @@ final class ExampleModel {
                 )
               }
             #endif
-            lastDecodedFrames = stats.videoFramesDecoded
-            receivedVideoReady =
-              subscribedVideoID != nil && subscribedVideoID == Int64(subscribeUserID)
-              && selectedParticipant?.isVideoOn == true
-              && stats.videoFramesDecoded > decodedFrameBaseline
+            videoReadyParticipants = Set(
+              stats.videoFramesReceivedByParticipant.compactMap { id, count in
+                count > 0 && participants.contains(where: { $0.id == id && $0.isVideoOn })
+                  ? id : nil
+              })
             mediaStatus =
               "映像 送信 \(stats.videoBytesSent) / 受信 \(stats.videoBytesReceived) bytes・復号 \(stats.videoFramesDecoded) frames、音声 送信 \(stats.audioBytesSent) / 受信 \(stats.audioBytesReceived) bytes・再生 \(stats.audioSamplesPlayed) samples"
           case .failed: mediaStatus = "メディア接続失敗"
@@ -340,22 +350,13 @@ final class ExampleModel {
     guard let session else { return }
     let current = await session.state
     let ownID = try? await session.ownUserID()
-    #if canImport(WebRTC)
-      let previousVideoOn = selectedParticipant?.isVideoOn
-    #endif
     participants = await session.participants.values.filter {
       $0.id != ownID && !$0.isInWaitingRoom
     }.sorted { $0.id < $1.id }
     #if canImport(WebRTC)
-      if !subscribeUserID.isEmpty,
-        !participants.contains(where: { String($0.id) == subscribeUserID })
-      {
-        subscribeUserID = ""
-        receivedVideoReady = false
-      }
-      if previousVideoOn != selectedParticipant?.isVideoOn {
-        receivedVideoReady = false
-        decodedFrameBaseline = lastDecodedFrames
+      videoReadyParticipants.formIntersection(participants.filter(\.isVideoOn).map(\.id))
+      remoteVideoByParticipant = remoteVideoByParticipant.filter { id, _ in
+        participants.contains { $0.id == id }
       }
     #endif
     admission = await session.admission
@@ -391,14 +392,8 @@ final class ExampleModel {
   }
 
   #if canImport(WebRTC)
-    var selectedParticipant: MeetingParticipant? {
-      participants.first { String($0.id) == subscribeUserID }
-    }
-
-    func selectParticipant(_ id: Int64) {
-      guard subscribeUserID != String(id) else { return }
-      subscribeUserID = String(id)
-      receivedVideoReady = false
+    private var desiredVideoSubscriptions: Set<Int64> {
+      Set(participants.filter(\.isVideoOn).map(\.id))
     }
 
     func toggleCamera() {
@@ -426,13 +421,8 @@ final class ExampleModel {
         sessionState == .joined, admission == .admitted, let session,
         media == nil || media?.state == .connected
       else { return }
-      if subscribeUserID.isEmpty {
-        if let participant = participants.first(where: { $0.isVideoOn }) ?? participants.first {
-          selectParticipant(participant.id)
-        }
-      }
-      if media != nil, cameraRequested == cameraEnabled, microphoneRequested == microphoneEnabled,
-        subscribedVideoID == Int64(subscribeUserID)
+      if let media, cameraRequested == cameraEnabled, microphoneRequested == microphoneEnabled,
+        media.videoSubscriptions == desiredVideoSubscriptions
       {
         return
       }
@@ -488,17 +478,8 @@ final class ExampleModel {
               throw error
             }
           }
-          if subscribedVideoID != Int64(subscribeUserID) {
-            receivedVideoReady = false
-            decodedFrameBaseline = lastDecodedFrames
-            if let previous = subscribedVideoID {
-              try await session.unsubscribeVideo(userID: previous)
-              subscribedVideoID = nil
-            }
-            if let userID = Int64(subscribeUserID) {
-              try await session.subscribeVideo(userID: userID)
-              subscribedVideoID = userID
-            }
+          if stream.videoSubscriptions != desiredVideoSubscriptions {
+            try await stream.setVideoSubscriptions(desiredVideoSubscriptions)
           }
         } catch {
           if !Task.isCancelled {
@@ -517,11 +498,8 @@ final class ExampleModel {
       mediaBusy = false
       media?.close()
       media = nil
-      receivedVideo = []
-      receivedVideoReady = false
-      subscribedVideoID = nil
-      lastDecodedFrames = 0
-      decodedFrameBaseline = 0
+      remoteVideoByParticipant = [:]
+      videoReadyParticipants = []
       if !preservePreferences {
         cameraRequested = false
         microphoneRequested = false
@@ -623,6 +601,7 @@ final class ExampleModel {
       "認証が拒否されました（コード: \(code.map(String.init) ?? "不明")）。"
     case MeetingSessionError.rejected(let code): "会議への参加が拒否されました（コード: \(code)）。"
     case MeetingSessionError.ended(let reason): "会議接続が終了しました（理由: \(reason)）。"
+    case MeetingSessionError.webRTCUnavailable: "現在利用できる接続先ではWebRTCが無効です。時間をおいて参加し直してください。"
     case MeetingSessionError.waitingForAdmission: "待機室でホストの入室許可を待っています。"
     case MeetingSessionError.timedOut: "応答待ちがタイムアウトしました。"
     case MeetingSessionError.invalidParameters: "サーバーが参加パラメーターを拒否しました。"

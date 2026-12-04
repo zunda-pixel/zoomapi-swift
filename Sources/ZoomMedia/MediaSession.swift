@@ -10,6 +10,14 @@
     public enum State: Sendable { case idle, negotiating, connected, failed, closed }
     public private(set) var state: State = .idle
     public private(set) var remoteVideoTracks: [RTCVideoTrack] = []
+    public private(set) var remoteVideoTracksByParticipant: [Int64: RTCVideoTrack] = [:]
+    public private(set) var videoSubscriptions: Set<Int64> = []
+    private var videoCounters: [Int64: (track: RTCVideoTrack, counter: VideoFrameCounter)] = [:]
+    private var streamBindings: [String: MediaStreamRequest.Stream] = [:]
+    private var remoteDescription: MediaSessionDescription?
+    private var lastStreamRequestIndex: Int64 = -1
+    private var streamStatusIndex: Int64 = 0
+    private var lastStreamStatus: [String: JSONValue]?
     public private(set) var remoteAudioTracks: [RTCAudioTrack] = []
     public let localVideoTrack: RTCVideoTrack
     public private(set) var localAudioTrack: RTCAudioTrack?
@@ -79,6 +87,7 @@
       camera?.stopCapture(completionHandler: nil)
       socket?.cancel(with: .goingAway, reason: nil)
       urlSession?.invalidateAndCancel()
+      for sink in videoCounters.values { sink.track.remove(sink.counter) }
       peer?.close()
     }
 
@@ -130,6 +139,7 @@
       }
       do {
         let deadline = ContinuousClock.now.advanced(by: timeout)
+        trace("initial offer")
         let offer = try await offer()
         try await setDescription(offer, local: true)
         // This protocol sends a complete offer rather than trickle ICE messages.
@@ -137,6 +147,7 @@
           try check(deadline)
           try await Task.sleep(for: .milliseconds(20))
         }
+        trace("ICE gathered")
         guard let sdp = peer.localDescription?.sdp else { throw MediaError.negotiationFailed }
         let audioSSRCs = sdp.components(separatedBy: "m=").filter {
           $0.hasPrefix("audio ") && $0.contains("a=sendonly")
@@ -158,7 +169,7 @@
             "sdp": .string(sdp), "sdpEncoding": .integer(0),
             "featureToggles": .array([
               .object([
-                "key": .string("webrtc_dynamic_egress_media_streams"), "value": .bool(false),
+                "key": .string("webrtc_dynamic_egress_media_streams"), "value": .bool(true),
               ])
             ]),
           ])
@@ -232,6 +243,10 @@
         "sessionID": .integer(2), "peerID": .integer(0), "msgID": .integer(1),
       ]
       body.merge(extra) { _, new in new }
+      try await sendBody(body)
+    }
+
+    private func sendBody(_ body: [String: JSONValue]) async throws {
       let data = try JSONEncoder().encode(["evt": JSONValue.integer(32769), "body": .object(body)])
       guard let socket else { throw MediaError.disconnected }
       try await socket.send(.string(String(decoding: data, as: UTF8.self)))
@@ -245,10 +260,19 @@
         }
       case .string(let text):
         let fields = try JSONDecoder().decode([String: JSONValue].self, from: Data(text.utf8))
-        guard fields["evt"] == .integer(32769), case .object(let body) = fields["body"] else {
+        guard [.integer(32769), .integer(32770)].contains(fields["evt"]),
+          case .object(let body) = fields["body"]
+        else {
           return
         }
+        if [2, 4, 7].contains(body["type"]?.streamInteger) {
+          trace(
+            "incoming evt=\(fields["evt"]?.streamInteger ?? 0) type=\(body["type"]?.streamInteger ?? 0) keys=\(body.keys.sorted())"
+          )
+        }
         switch body["type"] {
+        case .integer(7):
+          try await handleStreamRequest(MediaStreamRequest(body))
         case .integer(2):
           guard body["msgID"] == .integer(1) else { return }
           if answerReceived {
@@ -271,6 +295,11 @@
               RTCSessionDescription(type: .answer, sdp: SDPCodecNormalization.normalize(sdp)),
               local: false)
           } catch { throw MediaError.remoteDescriptionRejected }
+          trace("initial answer accepted")
+          if let accepted = peer.remoteDescription?.sdp {
+            remoteDescription = try MediaSessionDescription(accepted)
+          }
+          refreshRemoteTracks()
           try await send(type: 3)
         case .integer(4):
           if body["msgID"] == .integer(1) { throw MediaError.serverEnded }
@@ -278,6 +307,152 @@
         }
       @unknown default: throw MediaError.negotiationFailed
       }
+    }
+
+    /// Keeps all requested participants subscribed independently of the visible tile.
+    public func setVideoSubscriptions(_ userIDs: Set<Int64>) async throws {
+      guard state == .connected, let meeting else { throw MediaError.disconnected }
+      guard userIDs.count <= 128, userIDs.allSatisfy({ $0 > 0 }),
+        !userIDs.contains(try await meeting.ownUserID())
+      else { throw MediaError.invalidConfiguration }
+      for userID in videoSubscriptions.subtracting(userIDs).sorted() {
+        try await meeting.unsubscribeVideo(userID: userID)
+        videoSubscriptions.remove(userID)
+        streamBindings = streamBindings.filter {
+          $0.value.kind != .mainVideo || $0.value.userID != userID
+        }
+      }
+      if !userIDs.isEmpty, userIDs != videoSubscriptions {
+        try await meeting.subscribeVideos(userIDs: userIDs.sorted())
+        videoSubscriptions = userIDs
+      }
+      refreshRemoteTracks()
+    }
+
+    private func refreshRemoteTracks() {
+      var videos: [RTCVideoTrack] = []
+      var audio: [RTCAudioTrack] = []
+      var byParticipant: [Int64: RTCVideoTrack] = [:]
+      for transceiver in peer.transceivers
+      where transceiver.direction == .recvOnly && !transceiver.isStopped {
+        if let video = transceiver.receiver.track as? RTCVideoTrack {
+          videos.append(video)
+          if let binding = streamBindings[transceiver.mid],
+            binding.kind == .mainVideo, let userID = binding.userID
+          {
+            byParticipant[userID] = video
+          }
+        }
+        if let track = transceiver.receiver.track as? RTCAudioTrack { audio.append(track) }
+      }
+      remoteVideoTracks = videos
+      remoteAudioTracks = audio
+      for (id, sink) in videoCounters where byParticipant[id] !== sink.track {
+        sink.track.remove(sink.counter)
+        videoCounters.removeValue(forKey: id)
+      }
+      for (id, track) in byParticipant where videoCounters[id] == nil {
+        let counter = VideoFrameCounter()
+        videoCounters[id] = (track, counter)
+        track.add(counter)
+      }
+      remoteVideoTracksByParticipant = byParticipant
+    }
+
+    private func bind(_ stream: MediaStreamRequest.Stream) {
+      guard let mid = stream.mid else { return }
+      if let userID = stream.userID {
+        streamBindings = streamBindings.filter {
+          $0.key == mid || $0.value.kind != stream.kind || $0.value.userID != userID
+        }
+      }
+      streamBindings[mid] = stream
+    }
+
+    private func handleStreamRequest(_ request: MediaStreamRequest) async throws {
+      trace(
+        "request start index=\(request.index) create=\(request.create.count) associate=\(request.associate.count) delete=\(request.delete.count)"
+      )
+      guard request.index > lastStreamRequestIndex else {
+        if request.index == lastStreamRequestIndex, let lastStreamStatus {
+          try await sendBody(lastStreamStatus)
+        }
+        return
+      }
+      guard var answer = remoteDescription else { throw MediaError.negotiationFailed }
+      var created: [[String: JSONValue]] = []
+      if !request.create.isEmpty || !request.delete.isEmpty {
+        let templates = Dictionary(
+          grouping: answer.sections.filter { $0.sends && !$0.rejected }, by: \.kind)
+        for mid in request.delete {
+          peer.transceivers.first { $0.mid == mid && $0.direction == .recvOnly }?.stopInternal()
+        }
+        let additions = try request.create.map {
+          stream -> (MediaStreamRequest.Stream, RTCRtpTransceiver) in
+          let options = RTCRtpTransceiverInit()
+          options.direction = .recvOnly
+          let kind: RTCRtpMediaType = stream.kind == .mainVideo ? .video : .audio
+          guard let transceiver = peer.addTransceiver(of: kind, init: options) else {
+            throw MediaError.unavailable
+          }
+          return (stream, transceiver)
+        }
+        trace("stream offer")
+        let local = try await offer()
+        try await setDescription(local, local: true)
+        guard let localSDP = peer.localDescription?.sdp else { throw MediaError.negotiationFailed }
+        var sections: [String: MediaSessionDescription.Section] = [:]
+        for (source, transceiver) in additions {
+          let kind = source.kind == .mainVideo ? "video" : "audio"
+          let mid = transceiver.mid
+          guard !mid.isEmpty, let template = templates[kind]?.first else {
+            throw MediaError.negotiationFailed
+          }
+          let (section, fields) = try template.assigning(mid: mid, fields: source.fields)
+          sections[mid] = section
+          created.append(fields)
+        }
+        try answer.synchronize(
+          with: MediaSessionDescription(localSDP), additions: sections, deleted: Set(request.delete)
+        )
+        try await setDescription(
+          RTCSessionDescription(type: .answer, sdp: SDPCodecNormalization.normalize(answer.string)),
+          local: false)
+        trace("stream answer accepted")
+        remoteDescription = answer
+        var status: [String: JSONValue] = [
+          "type": .integer(8), "confID": .string(configuration.connectionID),
+          "last_stream_request_msg_index": .integer(request.index),
+          "stream_status_msg_index": .integer(streamStatusIndex),
+        ]
+        if !created.isEmpty { status["created"] = .array(created.map(JSONValue.object)) }
+        if !request.delete.isEmpty {
+          status["deleted"] = .array(request.delete.map(JSONValue.string))
+        }
+        try await sendBody(status)
+        lastStreamStatus = status
+        streamStatusIndex += 1
+      } else {
+        lastStreamStatus = nil
+      }
+      for mid in request.delete { streamBindings.removeValue(forKey: mid) }
+      for fields in created {
+        bind(try MediaStreamRequest.Stream(.object(fields), requiresMid: true))
+      }
+      for stream in request.associate { bind(stream) }
+      lastStreamRequestIndex = request.index
+      refreshRemoteTracks()
+      trace(
+        "request applied index=\(request.index) create=\(created.count) delete=\(request.delete.count) associate=\(request.associate.count) videoParticipants=\(remoteVideoTracksByParticipant.count)"
+      )
+    }
+
+    private func trace(_ message: String) {
+      #if DEBUG
+        if ProcessInfo.processInfo.environment["ZOOM_MEDIA_TRACE"] == "1" {
+          FileHandle.standardOutput.write(Data(("[Streams] " + message + "\n").utf8))
+        }
+      #endif
     }
 
     /// Submits a video frame. WebRTC retains the buffer; do not mutate it after submission.
@@ -402,6 +577,9 @@
       public var cameraNonBlackSamples: Int = 0
       public var cameraCaptureRunning = false
       public var cameraCaptureInterrupted = false
+      public var videoFramesReceivedByParticipant: [Int64: UInt64] = [:]
+      public var videoFramesDecodedByParticipant: [Int64: UInt64] = [:]
+      public var videoBytesReceivedByParticipant: [Int64: UInt64] = [:]
       public var videoBytesSent: UInt64 = 0
       public var videoBytesReceived: UInt64 = 0
       public var audioBytesSent: UInt64 = 0
@@ -420,9 +598,12 @@
       #else
         let interrupted = false
       #endif
+      let bindings = streamBindings
+      let receivedFrames = videoCounters.mapValues { $0.counter.frames }
       return await withCheckedContinuation { continuation in
         peer.statistics { report in
           var result = Statistics()
+          result.videoFramesReceivedByParticipant = receivedFrames
           result.cameraFramesCaptured = captured?.frames ?? 0
           result.cameraNonBlackSamples = captured?.nonBlackSamples ?? 0
           result.cameraCaptureRunning = running
@@ -442,6 +623,20 @@
               if kind == "video" {
                 result.videoBytesReceived += number("bytesReceived")
                 result.videoFramesDecoded += number("framesDecoded")
+                if let mid = values["mid"] as? String, let binding = bindings[mid],
+                  binding.kind == .mainVideo, let userID = binding.userID
+                {
+                  var expectedSSRC: Int64?
+                  if case .object(let ssrcs) = binding.fields["ssrcs"] {
+                    expectedSSRC = ssrcs["rtp"]?.streamInteger
+                  }
+                  if expectedSSRC.map({ UInt64($0) == number("ssrc") }) ?? true {
+                    result.videoFramesDecodedByParticipant[userID, default: 0] += number(
+                      "framesDecoded")
+                    result.videoBytesReceivedByParticipant[userID, default: 0] += number(
+                      "bytesReceived")
+                  }
+                }
               }
               if kind == "audio" {
                 result.audioBytesReceived += number("bytesReceived")
@@ -472,8 +667,14 @@
       socket = nil
       urlSession?.invalidateAndCancel()
       urlSession = nil
+      for sink in videoCounters.values { sink.track.remove(sink.counter) }
+      videoCounters = [:]
       peer.close()
       remoteVideoTracks = []
+      remoteVideoTracksByParticipant = [:]
+      streamBindings = [:]
+      videoSubscriptions = []
+      remoteDescription = nil
       remoteAudioTracks = []
       state = .closed
     }
@@ -516,6 +717,7 @@
     ) {
       Task { @MainActor [weak self] in
         guard let self, state != .closed, state != .failed else { return }
+        trace("peer state=\(newState.rawValue)")
         if newState == .connected {
           state = .connected
         } else if newState == .failed || newState == .closed {
@@ -527,11 +729,9 @@
       _ peerConnection: RTCPeerConnection, didAdd rtpReceiver: RTCRtpReceiver,
       streams: [RTCMediaStream]
     ) {
-      let track = rtpReceiver.track
       Task { @MainActor [weak self] in
-        guard let self, state != .closed else { return }
-        if let video = track as? RTCVideoTrack { remoteVideoTracks.append(video) }
-        if let audio = track as? RTCAudioTrack { remoteAudioTracks.append(audio) }
+        guard let self, state != .closed, state != .failed else { return }
+        refreshRemoteTracks()
       }
     }
   }

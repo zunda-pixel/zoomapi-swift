@@ -7,11 +7,13 @@ import HTTPTypesFoundation
 public struct AuthorizedMeeting: Sendable {
   let endpoint: URL
   let launchParameters: [String: JSONValue]
+  public var signalingHost: String? { endpoint.host }
 }
 
 extension Client {
   public func resolveMeeting(
-    _ response: MeetingInfoResponse, request: MeetingJoinRequest, webRTCMedia: Bool = false
+    _ response: MeetingInfoResponse, request: MeetingJoinRequest, webRTCMedia: Bool = false,
+    excludingRWGHosts: Set<String> = []
   ) async throws -> AuthorizedMeeting {
     guard response.status, case .object(let result) = response.result else {
       throw AuthenticationError.rejected(code: response.errorCode)
@@ -65,6 +67,10 @@ extension Client {
         }
         let server = try JSONDecoder().decode([String: JSONValue].self, from: data)
         let rwg = try server.requiredString("rwg")
+        if excludingRWGHosts.contains(rwg.lowercased()) {
+          lastError = MeetingSessionError.webRTCUnavailable
+          continue
+        }
         var endpoint = try zoomEndpoint(
           host: rwg, path: "/wc/api/\(request.meetingNumber)", scheme: "wss")
         var query: [String: String] = [

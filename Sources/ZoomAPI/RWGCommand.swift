@@ -11,6 +11,7 @@ public enum RWGCommand: Sendable, Hashable {
   case audioJoined(joined: Bool, muted: Bool)
   case audioMuted(userID: Int64, muted: Bool)
   case subscribeVideo(userID: Int64, size: Int64)
+  case subscribeVideos(userIDs: [Int64], size: Int64)
   case unsubscribeVideo(userID: Int64)
 
   public func message(sequence: Int64) -> [String: JSONValue] {
@@ -40,11 +41,14 @@ public enum RWGCommand: Sendable, Hashable {
       fields["evt"] = .integer(8193)
       fields["body"] = .object(["id": .integer(id), "bMute": .bool(muted)])
     case .subscribeVideo(let id, let size):
+      return RWGCommand.subscribeVideos(userIDs: [id], size: size).message(sequence: sequence)
+    case .subscribeVideos(let ids, let size):
       fields["evt"] = .integer(12303)
       fields["body"] = .object([
-        "subInfoList": .array([
-          .object(["id": .integer(id), "size": .integer(size), "bOn": .bool(false)])
-        ])
+        "subInfoList": .array(
+          ids.map { id in
+            .object(["id": .integer(id), "size": .integer(size), "bOn": .bool(false)])
+          })
       ])
     case .unsubscribeVideo(let id):
       fields["evt"] = .integer(12305)

@@ -117,6 +117,21 @@ func participantDeltasPreserveNamesAndRemoveDepartedUsers() async throws {
   #expect(participants[2048]?.isMuted == true)
   #expect(participants[3072] == nil)
   try await session.subscribeVideo(userID: 2048)
+  try await session.subscribeVideos(userIDs: [2048, 4096])
+  await #expect(throws: MeetingSessionError.invalidParameters) {
+    try await session.subscribeVideos(userIDs: [2048, 2048])
+  }
+  await #expect(throws: MeetingSessionError.invalidParameters) {
+    try await session.subscribeVideos(userIDs: [-1])
+  }
   try await session.unsubscribeVideo(userID: 2048)
   try await session.leave()
+}
+
+@Test(.enabled(if: ProcessInfo.processInfo.environment["ZOOM_LOOPBACK_PORT"] != nil))
+func disabledWebRTCRouteIsRejectedBeforeMediaNegotiation() async throws {
+  let route = try localMeeting("unsupported-media?useWBVideo=1")
+  await #expect(throws: MeetingSessionError.webRTCUnavailable) {
+    try await MeetingSession.join(route, timeout: .seconds(3))
+  }
 }

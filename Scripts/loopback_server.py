@@ -47,7 +47,7 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         path = urlsplit(self.path).path
         query = parse_qs(urlsplit(self.path).query)
-        assert path in ["/rwg", "/malformed", "/session", "/reject", "/timeout", "/leave-ack", "/leave-close", "/kicked", "/binary-heartbeat", "/waiting", "/admitted", "/inplace", "/roster"]
+        assert path in ["/rwg", "/malformed", "/session", "/reject", "/timeout", "/leave-ack", "/leave-close", "/kicked", "/binary-heartbeat", "/waiting", "/admitted", "/inplace", "/roster", "/unsupported-media"]
         key = self.headers["Sec-WebSocket-Key"]
         accept = base64.b64encode(
             hashlib.sha1((key + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11").encode()).digest()
@@ -92,7 +92,10 @@ class Handler(BaseHTTPRequestHandler):
                 assert opcode == 1
                 message = json.loads(data)
                 if message.get("evt") == 12303 and path == "/roster":
-                    assert message["body"] == {"subInfoList": [{"id": 2048, "size": 2, "bOn": False}]}
+                    assert message["body"] in [
+                        {"subInfoList": [{"id": 2048, "size": 2, "bOn": False}]},
+                        {"subInfoList": [{"id": 2048, "size": 2, "bOn": False}, {"id": 4096, "size": 2, "bOn": False}]},
+                    ]
                     continue
                 if message.get("evt") == 12305 and path == "/roster":
                     assert message["body"] == {"subIDList": [{"id": 2048}]}
@@ -104,6 +107,9 @@ class Handler(BaseHTTPRequestHandler):
                     continue
                 if message.get("evt") == 4301:
                     assert message["body"] == {"sign": "synthetic-token"}
+                    if path == "/unsupported-media":
+                        self.send_frame(1, b'{"evt":4098,"body":{"res":0,"useWBVideo":false,"useWBAudio":false}}')
+                        continue
                     if path == "/roster":
                         name = base64.urlsafe_b64encode("ロボット🧪".encode()).decode().rstrip("=")
                         self.send_frame(1, b'{"evt":4098,"body":{"res":0,"userID":1024}}')
@@ -111,6 +117,7 @@ class Handler(BaseHTTPRequestHandler):
                         self.send_frame(1, b'{"evt":7937,"body":{"update":[{"id":2048,"muted":true}]}}')
                         self.send_frame(1, b'{"evt":7937,"body":{"remove":[{"id":3072}]}}')
                         self.send_frame(1, b'{"evt":16129,"body":{"id":2048,"bVideoOn":false}}')
+                        self.send_frame(1, b'{"evt":16129,"body":{"id":4097,"bVideoOn":true}}')
                         self.send_frame(1, b'{"evt":7942,"body":{"bHold":false}}')
                         continue
                     if path == "/inplace":
@@ -129,7 +136,7 @@ class Handler(BaseHTTPRequestHandler):
                         continue
                     self.send_frame(1, json.dumps({"evt":4098,"body":{"res": 103003 if path == "/reject" else 0}}).encode())
                     continue
-                if message.get("evt") == 4103 and path in ["/session", "/kicked", "/binary-heartbeat", "/waiting", "/admitted", "/inplace", "/roster"]:
+                if message.get("evt") == 4103 and path in ["/session", "/kicked", "/binary-heartbeat", "/waiting", "/admitted", "/inplace", "/roster", "/unsupported-media"]:
                     self.send_frame(1, json.dumps({"evt":7939,"body":{"reason":7 if path == "/kicked" else 1,"subReason":0}}).encode())
                     continue
                 if message.get("evt") == 4103 and path == "/leave-ack":

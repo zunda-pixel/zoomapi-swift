@@ -17,6 +17,7 @@ public enum MeetingAdmission: Sendable, Equatable {
 public enum MeetingSessionError: Error, Sendable, Equatable {
   case invalidState
   case waitingForAdmission
+  case webRTCUnavailable
   case timedOut
   case rejected(code: Int64)
   case invalidParameters
@@ -39,6 +40,7 @@ public actor MeetingSession {
   private let connection: RWGConnection
   private let signalingEndpoint: URL
   private let supportsInPlaceAdmission: Bool
+  private let requiresWebRTCMedia: Bool
   private var pendingAdmissionRejoin = false
   private let parameters: [String: JSONValue]
   private var joinWaiter: CheckedContinuation<Void, any Error>?
@@ -59,6 +61,9 @@ public actor MeetingSession {
       URLComponents(url: meeting.endpoint, resolvingAgainstBaseURL: false)?.queryItems?
       .first(where: { $0.name == "clientCapsEx" })?.value.flatMap(Int.init).map { $0 & 2 != 0 }
       ?? false
+    self.requiresWebRTCMedia =
+      URLComponents(url: meeting.endpoint, resolvingAgainstBaseURL: false)?.queryItems?
+      .first(where: { $0.name == "useWBVideo" })?.value == "1"
     self.parameters = meeting.launchParameters
   }
 
@@ -145,6 +150,14 @@ public actor MeetingSession {
     try await connection.send(.subscribeVideo(userID: userID, size: size))
   }
 
+  public func subscribeVideos(userIDs: [Int64], size: Int64 = 2) async throws {
+    try requireAdmission()
+    guard !userIDs.isEmpty, userIDs.count <= 128, Set(userIDs).count == userIDs.count,
+      userIDs.allSatisfy({ $0 > 0 }), (0...4).contains(size)
+    else { throw MeetingSessionError.invalidParameters }
+    try await connection.send(.subscribeVideos(userIDs: userIDs, size: size))
+  }
+
   public func unsubscribeVideo(userID: Int64) async throws {
     try requireAdmission()
     guard userID > 0 else { throw MeetingSessionError.invalidParameters }
@@ -207,7 +220,9 @@ public actor MeetingSession {
     case 7942:
       if case .bool(let held) = body["bHold"] { updateAdmission(held: held) }
     case 16129:
-      updateParticipants(["update": .array([.object(body)])])
+      if let id = body["id"]?.integerValue, participants[id] != nil {
+        updateParticipants(["update": .array([.object(body)])])
+      }
     case 7937:
       updateParticipants(body)
       if let id = joinResponse?["userID"] {
@@ -235,6 +250,10 @@ public actor MeetingSession {
         throw MeetingSessionError.malformedResponse
       }
       guard result == 0 else { throw MeetingSessionError.rejected(code: result) }
+      if requiresWebRTCMedia, body["useWBVideo"] == .bool(false) {
+        _ = try? await connection.send(.leave)
+        throw MeetingSessionError.webRTCUnavailable
+      }
       joinResponse = body
       if pendingAdmissionRejoin {
         participants.removeAll()
@@ -419,8 +438,20 @@ extension Client {
     timeout: Duration = .seconds(30)
   ) async throws -> MeetingSession {
     let info = try await authenticate(request, credentials: credentials)
-    let meeting = try await resolveMeeting(info, request: request, webRTCMedia: webRTCMedia)
-    return try await MeetingSession.join(meeting, timeout: timeout)
+    var excluded: Set<String> = []
+    for _ in 0..<8 {
+      let meeting = try await resolveMeeting(
+        info, request: request, webRTCMedia: webRTCMedia, excludingRWGHosts: excluded)
+      do {
+        return try await MeetingSession.join(meeting, timeout: timeout)
+      } catch MeetingSessionError.webRTCUnavailable {
+        guard webRTCMedia, let host = meeting.signalingHost else {
+          throw MeetingSessionError.webRTCUnavailable
+        }
+        excluded.insert(host.lowercased())
+      }
+    }
+    throw MeetingSessionError.webRTCUnavailable
   }
 }
 
