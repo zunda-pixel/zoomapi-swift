@@ -14,6 +14,12 @@
     }
     @MainActor static func main() async {
       let env = ProcessInfo.processInfo.environment
+      let requestedHold = Double(env["ZOOM_HOLD_SECONDS"] ?? "0") ?? 0
+      guard requestedHold.isFinite else {
+        log("ZOOM_HOLD_SECONDS must be finite")
+        exit(2)
+      }
+      let holdSeconds = min(120, max(0, requestedHold))
       guard let id = env["ZOOM_CLIENT_ID"], let secret = env["ZOOM_CLIENT_SECRET"],
         let number = env["ZOOM_MEETING_NUMBER"]
       else {
@@ -120,7 +126,6 @@
           let pool
         else { throw MediaError.unavailable }
         let context = CIContext()
-        let holdSeconds = min(120, max(0, Double(env["ZOOM_HOLD_SECONDS"] ?? "0") ?? 0))
         let frameCount = max(peerCount == 3 ? 450 : 300, Int(holdSeconds * 15))
         for frameNumber in 0..<frameCount {
           for index in media.indices {
