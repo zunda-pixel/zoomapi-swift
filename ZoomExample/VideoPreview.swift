@@ -1,51 +1,24 @@
-#if canImport(WebRTC)
-  import SwiftUI
-  import WebRTC
+import SwiftUI
+import ZoomMedia
 
-  #if canImport(UIKit)
-    struct VideoPreview: UIViewRepresentable {
-      let track: RTCVideoTrack
-      func makeUIView(context: Context) -> RTCMTLVideoView {
-        let view = RTCMTLVideoView(frame: .zero)
-        view.videoContentMode = .scaleAspectFit
-        track.add(view)
-        context.coordinator.track = track
-        return view
-      }
-      func updateUIView(_ view: RTCMTLVideoView, context: Context) {
-        if context.coordinator.track !== track {
-          context.coordinator.track?.remove(view)
-          track.add(view)
-          context.coordinator.track = track
-        }
-      }
-      static func dismantleUIView(_ view: RTCMTLVideoView, coordinator: Coordinator) {
-        coordinator.track?.remove(view)
-      }
-      func makeCoordinator() -> Coordinator { Coordinator() }
-      final class Coordinator { var track: RTCVideoTrack? }
+struct VideoPreview: View {
+  let frame: VideoFrame
+  private var image: CGImage? {
+    guard frame.width > 0, frame.height > 0, frame.bgra.count == frame.width * frame.height * 4,
+      let provider = CGDataProvider(data: Data(frame.bgra) as CFData)
+    else { return nil }
+    return CGImage(
+      width: frame.width, height: frame.height, bitsPerComponent: 8,
+      bitsPerPixel: 32, bytesPerRow: frame.width * 4, space: CGColorSpaceCreateDeviceRGB(),
+      bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.premultipliedFirst.rawValue).union(
+        .byteOrder32Little),
+      provider: provider, decode: nil, shouldInterpolate: true, intent: .defaultIntent)
+  }
+  var body: some View {
+    if let image {
+      Image(decorative: image, scale: 1).resizable().scaledToFit()
+    } else {
+      Color.black
     }
-  #elseif canImport(AppKit)
-    struct VideoPreview: NSViewRepresentable {
-      let track: RTCVideoTrack
-      func makeNSView(context: Context) -> RTCMTLNSVideoView {
-        let view = RTCMTLNSVideoView(frame: .zero)
-        track.add(view)
-        context.coordinator.track = track
-        return view
-      }
-      func updateNSView(_ view: RTCMTLNSVideoView, context: Context) {
-        if context.coordinator.track !== track {
-          context.coordinator.track?.remove(view)
-          track.add(view)
-          context.coordinator.track = track
-        }
-      }
-      static func dismantleNSView(_ view: RTCMTLNSVideoView, coordinator: Coordinator) {
-        coordinator.track?.remove(view)
-      }
-      func makeCoordinator() -> Coordinator { Coordinator() }
-      final class Coordinator { var track: RTCVideoTrack? }
-    }
-  #endif
-#endif
+  }
+}

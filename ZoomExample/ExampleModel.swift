@@ -3,10 +3,6 @@ import Observation
 import ZoomAPI
 import ZoomMedia
 
-#if canImport(WebRTC)
-  import WebRTC
-#endif
-
 @MainActor
 @Observable
 final class ExampleModel {
@@ -58,14 +54,13 @@ final class ExampleModel {
     let isError: Bool
   }
 
-  #if canImport(WebRTC)
+  #if canImport(ZoomMedia)
     private(set) var waitingCamera: WaitingCamera?
     private(set) var media: MediaSession?
     private(set) var mediaBusy = false
     private(set) var cameraEnabled = false
     private(set) var microphoneEnabled = false
     private(set) var mediaStatus = "未接続"
-    private(set) var remoteVideoByParticipant: [Int64: RTCVideoTrack] = [:]
     private(set) var cameraRequested = false
     private(set) var microphoneRequested = false
     private(set) var videoReadyParticipants: Set<Int64> = []
@@ -87,7 +82,7 @@ final class ExampleModel {
   private(set) var errorMessage: String?
   private(set) var events: [Event] = []
 
-  #if canImport(WebRTC)
+  #if canImport(ZoomMedia)
     @ObservationIgnored private var mediaTask: Task<Void, Never>?
   #endif
   @ObservationIgnored private var info: MeetingInfoResponse?
@@ -115,7 +110,7 @@ final class ExampleModel {
 
   deinit {
     operationTask?.cancel()
-    #if canImport(WebRTC)
+    #if canImport(ZoomMedia)
       mediaTask?.cancel()
     #endif
   }
@@ -222,7 +217,7 @@ final class ExampleModel {
 
   private func perform(_ selected: Operation) async throws {
     if selected == .leave {
-      #if canImport(WebRTC)
+      #if canImport(ZoomMedia)
         stopMedia()
       #endif
       try await session?.leave()
@@ -315,16 +310,15 @@ final class ExampleModel {
   func monitorSession() async {
     while !Task.isCancelled {
       await refreshSessionState()
-      #if canImport(WebRTC)
+      #if canImport(ZoomMedia)
         if let media {
-          remoteVideoByParticipant = media.remoteVideoTracksByParticipant
           switch media.state {
           case .connected:
             let stats = await media.statistics()
             #if DEBUG
               if cameraRequested {
                 print(
-                  "[Camera] captured=\(stats.cameraFramesCaptured) nonBlack=\(stats.cameraNonBlackSamples) running=\(stats.cameraCaptureRunning) interrupted=\(stats.cameraCaptureInterrupted) enabled=\(media.localVideoTrack.isEnabled) encoded=\(stats.videoFramesEncoded) sent=\(stats.videoBytesSent)"
+                  "[Camera] captured=\(stats.cameraFramesCaptured) nonBlack=\(stats.cameraNonBlackSamples) running=\(stats.cameraCaptureRunning) interrupted=\(stats.cameraCaptureInterrupted) enabled=\(media.isVideoPublished) encoded=\(stats.videoFramesEncoded) sent=\(stats.videoBytesSent)"
                 )
               }
             #endif
@@ -340,7 +334,7 @@ final class ExampleModel {
           }
         }
       #endif
-      #if canImport(WebRTC)
+      #if canImport(ZoomMedia)
         reconcileMeetingMedia()
       #endif
       do { try await Task.sleep(for: .seconds(1)) } catch { return }
@@ -354,19 +348,16 @@ final class ExampleModel {
     participants = await session.participants.values.filter {
       $0.id != ownID && !$0.isInWaitingRoom
     }.sorted { $0.id < $1.id }
-    #if canImport(WebRTC)
+    #if canImport(ZoomMedia)
       videoReadyParticipants.formIntersection(participants.filter(\.isVideoOn).map(\.id))
-      remoteVideoByParticipant = remoteVideoByParticipant.filter { id, _ in
-        participants.contains { $0.id == id }
-      }
     #endif
     admission = await session.admission
-    #if canImport(WebRTC)
+    #if canImport(ZoomMedia)
       if admission == .waiting, media != nil { stopMedia(preservePreferences: true) }
     #endif
     guard current != sessionState else { return }
     sessionState = current
-    #if canImport(WebRTC)
+    #if canImport(ZoomMedia)
       if current == .failed || current == .left || current == .closed || current == .joining {
         stopMedia(preservePreferences: current == .joining)
       }
@@ -381,7 +372,7 @@ final class ExampleModel {
 
   func closeConnection() {
     cancel()
-    #if canImport(WebRTC)
+    #if canImport(ZoomMedia)
       stopMedia()
     #endif
     guard let current = session else { return }
@@ -392,7 +383,7 @@ final class ExampleModel {
     }
   }
 
-  #if canImport(WebRTC)
+  #if canImport(ZoomMedia)
     private var desiredVideoSubscriptions: Set<Int64> {
       Set(participants.filter(\.isVideoOn).map(\.id))
     }
@@ -401,8 +392,8 @@ final class ExampleModel {
       errorMessage = nil
       cameraRequested.toggle()
       if !cameraRequested {
-        media?.localVideoTrack.isEnabled = false
-        waitingCamera?.track.isEnabled = false
+        media?.pauseVideoSending()
+        waitingCamera?.hide()
       }
       reconcileMeetingMedia()
     }
@@ -410,7 +401,7 @@ final class ExampleModel {
     func toggleMicrophone() {
       errorMessage = nil
       microphoneRequested.toggle()
-      if !microphoneRequested { media?.localAudioTrack?.isEnabled = false }
+      if !microphoneRequested { media?.pauseAudioSending() }
       reconcileMeetingMedia()
     }
 
@@ -472,7 +463,7 @@ final class ExampleModel {
                 try await stream.stopCamera()
               }
               try Task.checkCancellation()
-              cameraEnabled = stream.localVideoTrack.isEnabled
+              cameraEnabled = stream.isVideoPublished
             } catch {
               guard mediaOperationID == operationID else { return }
               cameraRequested = false
@@ -483,9 +474,9 @@ final class ExampleModel {
           if microphoneRequested != microphoneEnabled {
             do {
               try await stream.setMicrophoneEnabled(microphoneRequested)
+              if !microphoneRequested { try await stream.setMicrophoneEnabled(false) }
               try Task.checkCancellation()
-              stream.localAudioTrack?.isEnabled = microphoneRequested
-              microphoneEnabled = stream.localAudioTrack != nil
+              microphoneEnabled = stream.isMicrophoneEnabled
             } catch {
               guard mediaOperationID == operationID else { return }
               microphoneRequested = false
@@ -550,13 +541,12 @@ final class ExampleModel {
       mediaTask = nil
       mediaBusy = false
       if let preview = waitingCamera {
-        preview.track.isEnabled = false
+        preview.hide()
         Task { await preview.stop() }
         waitingCamera = nil
       }
       media?.close()
       media = nil
-      remoteVideoByParticipant = [:]
       videoReadyParticipants = []
       if !preservePreferences {
         cameraRequested = false
@@ -576,7 +566,7 @@ final class ExampleModel {
     Task {
       defer { isExitingMeeting = false }
       await pending?.value
-      #if canImport(WebRTC)
+      #if canImport(ZoomMedia)
         stopMedia()
       #endif
       do {

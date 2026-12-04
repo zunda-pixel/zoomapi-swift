@@ -2,10 +2,6 @@ import SwiftUI
 import ZoomAPI
 import ZoomMedia
 
-#if canImport(WebRTC)
-  import WebRTC
-#endif
-
 struct MeetingView: View {
   @Bindable var model: ExampleModel
   @State private var visibleParticipantID: Int64?
@@ -24,9 +20,9 @@ struct MeetingView: View {
             .accessibilityIdentifier("meetingError")
         }
         stage.frame(maxWidth: .infinity, maxHeight: .infinity)
-        #if canImport(WebRTC)
-          if model.admission != .waiting, let track = localPreviewTrack {
-            VideoPreview(track: track)
+        #if canImport(ZoomMedia)
+          if model.admission != .waiting, let frame = localPreviewFrame {
+            VideoPreview(frame: frame)
               .frame(width: 128, height: 96)
               .clipShape(.rect(cornerRadius: 12))
               .overlay(alignment: .bottomLeading) {
@@ -85,21 +81,21 @@ struct MeetingView: View {
     .interactiveDismissDisabled()
   }
 
-  #if canImport(WebRTC)
-    private var localPreviewTrack: RTCVideoTrack? {
+  #if canImport(ZoomMedia)
+    private var localPreviewFrame: VideoFrame? {
       guard model.cameraRequested else { return nil }
-      if model.cameraEnabled { return model.media?.localVideoTrack }
-      guard model.waitingCamera?.track.isEnabled == true else { return nil }
-      return model.waitingCamera?.track
+      if model.cameraEnabled { return model.media?.localVideoFrame }
+      guard model.waitingCamera?.frame != nil else { return nil }
+      return model.waitingCamera?.frame
     }
   #endif
 
   @ViewBuilder private var stage: some View {
     if model.admission == .waiting {
       ZStack(alignment: .bottom) {
-        #if canImport(WebRTC)
-          if let track = localPreviewTrack {
-            VideoPreview(track: track)
+        #if canImport(ZoomMedia)
+          if let frame = localPreviewFrame {
+            VideoPreview(frame: frame)
               .accessibilityLabel("自分のカメラ映像")
               .accessibilityIdentifier("waitingCameraPreview")
           }
@@ -117,7 +113,7 @@ struct MeetingView: View {
       }
       .accessibilityIdentifier("meetingWaiting")
     } else if isAdmitted {
-      #if canImport(WebRTC)
+      #if canImport(ZoomMedia)
         participantStage
       #else
         ContentUnavailableView("参加中", systemImage: "person.crop.circle")
@@ -136,7 +132,7 @@ struct MeetingView: View {
   }
 
   @ViewBuilder private var mediaControls: some View {
-    #if canImport(WebRTC)
+    #if canImport(ZoomMedia)
       Button(action: model.toggleCamera) {
         Label(
           model.cameraRequested ? "カメラ オン" : "カメラ オフ",
@@ -160,7 +156,7 @@ struct MeetingView: View {
     #endif
   }
 
-  #if canImport(WebRTC)
+  #if canImport(ZoomMedia)
     @ViewBuilder private var participantStage: some View {
       if model.participants.isEmpty {
         ContentUnavailableView(
@@ -176,8 +172,8 @@ struct MeetingView: View {
               name: participant.displayName,
               isMuted: participant.isMuted,
               isVideoOn: participant.isVideoOn,
-              track: model.videoReadyParticipants.contains(participant.id)
-                ? model.remoteVideoByParticipant[participant.id] : nil
+              frame: model.videoReadyParticipants.contains(participant.id)
+                ? model.media?.remoteVideoFramesByParticipant[participant.id] : nil
             )
             .containerRelativeFrame(.horizontal)
             .frame(maxHeight: .infinity)
@@ -195,7 +191,7 @@ struct MeetingView: View {
   #endif
 }
 
-#if canImport(WebRTC)
+#if canImport(ZoomMedia)
   private struct ParticipantCarousel<Content: View>: View {
     let participantIDs: [Int64]
     @Binding var visibleID: Int64?
@@ -230,13 +226,13 @@ struct MeetingView: View {
     let name: String
     let isMuted: Bool
     let isVideoOn: Bool
-    let track: RTCVideoTrack?
+    let frame: VideoFrame?
 
     var body: some View {
       ZStack {
         Color(white: 0.1)
-        if isVideoOn, let track {
-          VideoPreview(track: track)
+        if isVideoOn, let frame {
+          VideoPreview(frame: frame)
             .accessibilityElement(children: .ignore)
             .accessibilityLabel("\(name)の映像")
             .accessibilityIdentifier("remoteVideo")
@@ -277,7 +273,7 @@ struct MeetingView: View {
       var body: some View {
         ParticipantCarousel(participantIDs: [1, 2, 3], visibleID: $visibleID) {
           ForEach([Int64(1), 2, 3], id: \.self) { id in
-            ParticipantTile(name: "参加者 \(id)", isMuted: id != 2, isVideoOn: false, track: nil)
+            ParticipantTile(name: "参加者 \(id)", isMuted: id != 2, isVideoOn: false, frame: nil)
               .containerRelativeFrame(.horizontal)
               .id(id)
           }

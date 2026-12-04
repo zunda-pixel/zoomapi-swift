@@ -4,6 +4,7 @@ import base64
 import hashlib
 import json
 import struct
+import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlsplit
 
@@ -47,7 +48,11 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         path = urlsplit(self.path).path
         query = parse_qs(urlsplit(self.path).query)
-        assert path in ["/rwg", "/malformed", "/session", "/reject", "/timeout", "/leave-ack", "/leave-close", "/kicked", "/binary-heartbeat", "/waiting", "/admitted", "/inplace", "/roster", "/unsupported-media"]
+        assert path in ["/rwg", "/malformed", "/session", "/reject", "/timeout", "/leave-ack", "/leave-close", "/kicked", "/binary-heartbeat", "/waiting", "/admitted", "/inplace", "/roster", "/unsupported-media", "/handshake-delay"]
+        if path == "/handshake-delay":
+            time.sleep(2)
+            self.close_connection = True
+            return
         key = self.headers["Sec-WebSocket-Key"]
         accept = base64.b64encode(
             hashlib.sha1((key + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11").encode()).digest()

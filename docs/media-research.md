@@ -1,3 +1,5 @@
+> Backend update: the current implementation uses the portable transport described in [portable-media.md](portable-media.md). The stasel/WebRTC observations below are historical and are not verification of the replacement backend.
+
 # メディア調査（2026-12-04 JST）
 
 ## 実会議での検証

@@ -14,16 +14,26 @@ let swiftSettings: [SwiftSetting] = [
   .treatAllWarnings(as: .error),
 ]
 
-#if os(macOS)
-  let mediaPackages: [Package.Dependency] = [
-    .package(url: "https://github.com/stasel/WebRTC.git", exact: "158.0.0")
+#if os(Linux)
+  let codecTargets: [Target] = [
+    .systemLibrary(name: "CZlib", pkgConfig: "zlib", providers: [.apt(["zlib1g-dev"])]),
+    .systemLibrary(
+      name: "CCodecLibraries", pkgConfig: "libavcodec",
+      providers: [.apt(["libavcodec-dev", "libavutil-dev", "libswscale-dev"])]),
+    .systemLibrary(name: "COpus", pkgConfig: "opus", providers: [.apt(["libopus-dev"])]),
+    .target(
+      name: "CNativeCodecs", dependencies: ["CCodecLibraries", "COpus"],
+      linkerSettings: [
+        .linkedLibrary("avcodec"), .linkedLibrary("avutil"), .linkedLibrary("swscale"),
+        .linkedLibrary("opus"),
+      ]),
   ]
-  let webRTCDependencies: [Target.Dependency] = [
-    .product(name: "WebRTC", package: "WebRTC", condition: .when(platforms: [.iOS, .macOS]))
-  ]
+  let codecDependencies: [Target.Dependency] = ["CNativeCodecs"]
+  let compressionDependencies: [Target.Dependency] = ["CZlib"]
 #else
-  let mediaPackages: [Package.Dependency] = []
-  let webRTCDependencies: [Target.Dependency] = []
+  let codecTargets: [Target] = []
+  let codecDependencies: [Target.Dependency] = []
+  let compressionDependencies: [Target.Dependency] = []
 #endif
 
 let package = Package(
@@ -41,7 +51,13 @@ let package = Package(
       targets: ["ZoomAPI"]
     ),
   ],
-  dependencies: mediaPackages + [
+  dependencies: [
+    .package(url: "https://github.com/vapor/websocket-kit.git", exact: "2.16.2"),
+    .package(url: "https://github.com/apple/swift-nio.git", from: "2.105.3"),
+    .package(
+      url: "https://github.com/zunda-pixel/swift-webrtc.git",
+      revision: "8b647b8e7aed9d0b997d41fb7e2a20c21cf890ba"),
+    .package(url: "https://github.com/1amageek/swift-nio-udp.git", exact: "1.1.5"),
     .package(url: "https://github.com/vapor/jwt-kit.git", from: "5.9.1"),
     .package(url: "https://github.com/apple/swift-algorithms.git", from: "1.2.0"),
     .package(url: "https://github.com/apple/swift-async-algorithms.git", from: "1.0.0"),
@@ -53,17 +69,41 @@ let package = Package(
     .package(url: "https://github.com/gohanlon/swift-memberwise-init-macro.git", from: "0.6.0"),
     .package(url: "https://github.com/compnerd/xylem.git", from: "0.0.1"),
   ],
-  targets: [
+  targets: codecTargets + [
+    .target(
+      name: "ZoomWebSocket",
+      dependencies: [
+        .product(
+          name: "WebSocketKit", package: "websocket-kit", condition: .when(platforms: [.linux])),
+        .product(name: "NIOCore", package: "swift-nio", condition: .when(platforms: [.linux])),
+        .product(name: "NIOHTTP1", package: "swift-nio", condition: .when(platforms: [.linux])),
+        .product(name: "NIOPosix", package: "swift-nio", condition: .when(platforms: [.linux])),
+        .product(name: "NIOWebSocket", package: "swift-nio", condition: .when(platforms: [.linux])),
+      ]),
+    .target(name: "NativeMediaCodecs", dependencies: codecDependencies),
+    .target(
+      name: "ZoomMediaTransport",
+      dependencies: [
+        .product(name: "WebRTC", package: "swift-webrtc"),
+        .product(name: "WebRTCMedia", package: "swift-webrtc"),
+        .product(name: "NIOUDPTransport", package: "swift-nio-udp"),
+      ]),
+    .executableTarget(
+      name: "MediaTransportProbe", dependencies: ["ZoomMediaTransport", "NativeMediaCodecs"]),
+    .testTarget(name: "ZoomMediaTransportTests", dependencies: ["ZoomMediaTransport"]),
     .executableTarget(name: "ZoomProbe", dependencies: ["ZoomAPI"], swiftSettings: swiftSettings),
     .executableTarget(
       name: "ZoomMediaProbe",
-      dependencies: ["ZoomAPI", "ZoomMedia"] + webRTCDependencies),
+      dependencies: ["ZoomAPI", "ZoomMedia"]),
     .target(
       name: "ZoomMedia",
-      dependencies: ["ZoomAPI"] + webRTCDependencies),
+      dependencies: ["ZoomAPI", "ZoomMediaTransport", "NativeMediaCodecs", "ZoomWebSocket"]
+        + compressionDependencies
+    ),
     .target(
       name: "ZoomAPI",
       dependencies: [
+        "ZoomWebSocket",
         .product(name: "JWTKit", package: "jwt-kit"),
         .product(name: "Algorithms", package: "swift-algorithms"),
         .product(name: "AsyncAlgorithms", package: "swift-async-algorithms"),

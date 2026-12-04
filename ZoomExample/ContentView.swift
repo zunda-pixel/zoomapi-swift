@@ -2,10 +2,6 @@ import SwiftUI
 import ZoomAPI
 import ZoomMedia
 
-#if canImport(WebRTC)
-  import WebRTC
-#endif
-
 struct ContentView: View {
   @AppStorage("zoom.clientID") private var storedClientID = ""
   @AppStorage("zoom.clientSecret") private var storedClientSecret = ""
@@ -14,7 +10,7 @@ struct ContentView: View {
   @Environment(\.scenePhase) private var scenePhase
 
   var body: some View {
-    #if DEBUG && canImport(WebRTC)
+    #if DEBUG && canImport(ZoomMedia)
       if ProcessInfo.processInfo.arguments.contains("--participant-carousel-preview") {
         ParticipantCarouselPreview()
       } else {
@@ -47,7 +43,7 @@ struct ContentView: View {
         } else {
           storedClientSecret = model.input.clientSecret
         }
-        #if DEBUG && canImport(WebRTC)
+        #if DEBUG && canImport(ZoomMedia)
           if ProcessInfo.processInfo.arguments.contains("--camera-probe") {
             model.run(.join)
             model.toggleCamera()

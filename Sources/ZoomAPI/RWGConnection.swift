@@ -1,4 +1,5 @@
 public import Foundation
+import ZoomWebSocket
 
 #if canImport(FoundationNetworking)
   import FoundationNetworking
@@ -10,8 +11,7 @@ public import Foundation
 /// join command does not establish meeting membership. Read and interpret replies.
 /// `MeetingSession` handles heartbeat and participant lifecycle. Reconnect is not implemented.
 public actor RWGConnection {
-  private let session: URLSession
-  private let socket: URLSessionWebSocketTask
+  private let socket: PortableWebSocket
   private var sequence: Int64 = 1
   private var closed = false
   private var lastSend: Task<Void, any Error>?
@@ -21,21 +21,13 @@ public actor RWGConnection {
   /// Starts the WebSocket handshake; the first I/O reports handshake failures.
   public init(endpoint: URL) throws {
     try validateEndpoint(endpoint, schemes: ["wss"])
-    let configuration = URLSessionConfiguration.ephemeral
-    let session = URLSession(configuration: configuration)
-    self.session = session
-    var request = URLRequest(url: endpoint)
-    if endpoint.host == "zoom.us" || endpoint.host?.hasSuffix(".zoom.us") == true {
-      request.setValue("https://zoom.us", forHTTPHeaderField: "Origin")
-    }
-    self.socket = session.webSocketTask(with: request)
-    self.socket.resume()
+    let origin =
+      endpoint.host == "zoom.us" || endpoint.host?.hasSuffix(".zoom.us") == true
+      ? "https://zoom.us" : nil
+    socket = PortableWebSocket(endpoint: endpoint, origin: origin)
   }
 
-  deinit {
-    socket.cancel(with: .goingAway, reason: nil)
-    session.invalidateAndCancel()
-  }
+  deinit { socket.close(code: 1001) }
 
   /// Returns the transmitted sequence number, starting at 2 as in the Web SDK.
   @discardableResult
@@ -57,13 +49,13 @@ public actor RWGConnection {
         try await pending.value
       } onCancel: {
         pending.cancel()
-        socket.cancel(with: .goingAway, reason: nil)
+        socket.close(code: 1001)
       }
       try Task.checkCancellation()
       guard !closed else { throw CommunicationError.closed }
       return sentSequence
     } catch {
-      if socket.closeCode != .invalid { peerCloseCode = socket.closeCode.rawValue }
+      if let code = socket.peerCloseCode { peerCloseCode = code }
       close()
       throw error
     }
@@ -87,7 +79,7 @@ public actor RWGConnection {
       let message = try await withTaskCancellationHandler {
         try await socket.receive()
       } onCancel: {
-        socket.cancel(with: .goingAway, reason: nil)
+        socket.close(code: 1001)
       }
       try Task.checkCancellation()
       guard !closed else { throw CommunicationError.closed }
@@ -98,7 +90,7 @@ public actor RWGConnection {
       @unknown default: throw CommunicationError.unsupportedWebSocketMessage
       }
     } catch {
-      if socket.closeCode != .invalid { peerCloseCode = socket.closeCode.rawValue }
+      if let code = socket.peerCloseCode { peerCloseCode = code }
       close()
       throw error
     }
@@ -109,8 +101,7 @@ public actor RWGConnection {
     closed = true
     lastSend?.cancel()
     lastSend = nil
-    socket.cancel(with: .normalClosure, reason: nil)
-    session.invalidateAndCancel()
+    socket.close()
   }
 }
 

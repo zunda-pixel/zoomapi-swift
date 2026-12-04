@@ -109,3 +109,17 @@ func concurrentSendsPreserveWireSequenceOrder() async throws {
   }
   await connection.close()
 }
+
+@Test(.enabled(if: ProcessInfo.processInfo.environment["ZOOM_LOOPBACK_PORT"] != nil))
+func cancellingSendDoesNotWaitForWebSocketUpgrade() async throws {
+  let port = try #require(ProcessInfo.processInfo.environment["ZOOM_LOOPBACK_PORT"])
+  let endpoint = try #require(URL(string: "ws://127.0.0.1:\(port)/handshake-delay"))
+  let connection = try RWGConnection(endpoint: endpoint)
+  let pending = Task { try await connection.send(.heartbeat) }
+  try await Task.sleep(for: .milliseconds(50))
+  let cancelledAt = ContinuousClock.now
+  pending.cancel()
+  await #expect(throws: (any Error).self) { try await pending.value }
+  #expect(cancelledAt.duration(to: .now) < .seconds(1))
+  await connection.close()
+}
