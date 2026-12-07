@@ -1,5 +1,5 @@
 {
-  "originHash" : "900e790e94ba9751728801556b2be2cba0300d8c37fa458d0a1c77cc8da1d9d0",
+  "originHash" : "eafd1a5fcb00e13ae8e2ad62d790c14bcc07553df527f66dd6909848ba157bdf",
   "pins" : [
     {
       "identity" : "http-client",
@@ -271,10 +271,9 @@
     {
       "identity" : "websocket-kit",
       "kind" : "remoteSourceControl",
-      "location" : "https://github.com/vapor/websocket-kit.git",
+      "location" : "https://github.com/zunda-pixel/websocket-kit.git",
       "state" : {
-        "revision" : "90bbbdab3ede12c803cfbe91646f291c092517a3",
-        "version" : "2.16.2"
+        "revision" : "561dec0688470d7ee51351052c90d75817e2705e"
       }
     },
     {

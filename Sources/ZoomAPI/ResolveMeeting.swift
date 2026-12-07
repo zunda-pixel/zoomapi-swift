@@ -25,15 +25,11 @@ extension Client {
     let timestamp = try result.requiredString("ts")
     let meetingID = try result.requiredString("mid")
     let tid = try result.requiredString("tid")
-    let options = try result.jsonObject("meetingOptions")
+    let options = try result.decodeJSON(MeetingOptions.self, forKey: "meetingOptions")
     var candidates: [(String, String)] = []
-    if options["isEnableGeoFenceRWC"] == .bool(true) {
-      let geo = try result.decodedJSON("encryptedGEORWC")
-      guard case .array(let entries) = geo else { throw AuthenticationError.malformedResponse }
-      for entry in entries {
-        guard case .object(let server) = entry else { throw AuthenticationError.malformedResponse }
-        candidates.append((try server.requiredString("rwc"), try server.requiredString("rwcToken")))
-      }
+    if options.isEnableGeoFenceRWC == true {
+      let entries = try result.decodeJSON([GeoRWC].self, forKey: "encryptedGEORWC")
+      candidates = entries.map { ($0.rwc, $0.rwcToken) }
     } else {
       candidates = try result.jsonObject("encryptedRWC").sorted { $0.key < $1.key }.map {
         guard case .string(let token) = $0.value else {
@@ -54,9 +50,12 @@ extension Client {
             String.init) ?? "0"
           : "0"
         ping.queryItems = [
-          .init(name: "ts", value: timestamp), .init(name: "auth", value: auth),
-          .init(name: "rwcToken", value: token), .init(name: "dmz", value: "1"),
-          .init(name: "option", value: mediaOption), .init(name: "tid", value: tid),
+          .init(name: "ts", value: timestamp),
+          .init(name: "auth", value: auth),
+          .init(name: "rwcToken", value: token),
+          .init(name: "dmz", value: "1"),
+          .init(name: "option", value: mediaOption),
+          .init(name: "tid", value: tid),
         ]
         let url = try ping.encodedQueryURL()
         let (data, http) = try await httpClient.execute(
@@ -65,8 +64,8 @@ extension Client {
         guard (200..<300).contains(http.status.code) else {
           throw CommunicationError.httpStatus(http.status.code)
         }
-        let server = try JSONDecoder().decode([String: JSONValue].self, from: data)
-        let rwg = try server.requiredString("rwg")
+        let server = try JSONDecoder().decode(RWCPingResponse.self, from: data)
+        let rwg = server.rwg
         if excludingRWGHosts.contains(rwg.lowercased()) {
           lastError = MeetingSessionError.webRTCUnavailable
           continue
@@ -74,31 +73,48 @@ extension Client {
         var endpoint = try zoomEndpoint(
           host: rwg, path: "/wc/api/\(request.meetingNumber)", scheme: "wss")
         var query: [String: String] = [
-          "dn2": base64URL(request.displayName), "auth": auth,
+          "dn2": base64URL(request.displayName),
+          "auth": auth,
           "trackAuth": result["track_auth"]?.stringValue ?? "",
-          "mid": meetingID, "tid": tid, "lang": request.language, "ts": timestamp,
-          "ZM-CID": UUID().uuidString, "customer_key": "", "cfs": "0", "islch": "1",
-          "browser": "Swift", "as_type": webRTCMedia ? "2" : "0",
-          "clientCaps": webRTCMedia ? "524352" : "0", "clientCapsEx": "2",
-          "clientCaps3": "0", "useWBVideo": webRTCMedia ? "1" : "0", "isCamera": "0",
+          "mid": meetingID,
+          "tid": tid,
+          "lang": request.language,
+          "ts": timestamp,
+          "ZM-CID": UUID().uuidString,
+          "customer_key": "",
+          "cfs": "0",
+          "islch": "1",
+          "browser": "Swift",
+          "as_type": webRTCMedia ? "2" : "0",
+          "clientCaps": webRTCMedia ? "524352" : "0",
+          "clientCapsEx": "2",
+          "clientCaps3": "0",
+          "useWBVideo": webRTCMedia ? "1" : "0",
+          "isCamera": "0",
           "clientOS": "mac",
-          "audioFeature": webRTCMedia ? "4" : "0", "supportPS": "0", "jscv": "6.10.5",
-          "wccv": "6.10.5", "mpwd": result["passWord"]?.stringValue ?? request.password,
+          "audioFeature": webRTCMedia ? "4" : "0",
+          "supportPS": "0",
+          "jscv": "6.10.5",
+          "wccv": "6.10.5",
+          "mpwd": result["passWord"]?.stringValue ?? request.password,
         ]
         if webRTCMedia { query["useABAudio"] = "3" }
-        if let rwcAuth = server["rwcAuth"]?.stringValue {
+        if let rwcAuth = server.rwcAuth {
           query["rwcAuth"] = rwcAuth
         } else {
-          query["rwcToken"] = server["rwcToken"]?.stringValue ?? token
+          query["rwcToken"] = server.rwcToken ?? token
         }
         endpoint.queryItems = query.sorted { $0.key < $1.key }.map {
           .init(name: $0.key, value: $0.value)
         }
         let launch: [String: JSONValue] = [
-          "signType": .string("sdk"), "sign": .string(try result.requiredString("sign")),
+          "signType": .string("sdk"),
+          "sign": .string(try result.requiredString("sign")),
           "dn2": .string(base64URL(request.displayName)),
           "mpwd": .string(encodeURIComponent(result["passWord"]?.stringValue ?? request.password)),
-          "mid": .string(meetingID), "auth": .string(auth), "ts": .string(timestamp),
+          "mid": .string(meetingID),
+          "auth": .string(auth),
+          "ts": .string(timestamp),
           "tid": .string(tid),
           "trackAuth": result["track_auth"] ?? .string(""),
           "email": .string(encodeURIComponent(request.email)),
@@ -176,5 +192,33 @@ extension URLComponents {
     components.percentEncodedQuery = components.percentEncodedQuery?.replacingOccurrences(
       of: "+", with: "%2B")
     return try components.url.unwrap()
+  }
+}
+
+private struct MeetingOptions: Decodable {
+  let isEnableGeoFenceRWC: Bool?
+}
+
+private struct GeoRWC: Decodable {
+  let rwc: String
+  let rwcToken: String
+}
+
+private struct RWCPingResponse: Decodable {
+  let rwg: String
+  let rwcAuth: String?
+  let rwcToken: String?
+}
+
+extension Dictionary where Key == String, Value == JSONValue {
+  func decodeJSON<Decoded: Decodable>(_ type: Decoded.Type, forKey key: String) throws -> Decoded {
+    guard let value = self[key] else { throw AuthenticationError.malformedResponse }
+    let data: Data
+    if case .string(let string) = value {
+      data = Data(string.utf8)
+    } else {
+      data = try JSONEncoder().encode(value)
+    }
+    return try JSONDecoder().decode(type, from: data)
   }
 }

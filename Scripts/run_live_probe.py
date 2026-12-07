@@ -41,7 +41,12 @@ def main():
         env["ZOOM_CLIENT_SECRET"] = fields["Client Secret"]
     env.pop("ZOOM_INVITATION_URL", None)
     root = Path(__file__).resolve().parent.parent
-    return subprocess.run(["swift", "run", "ZoomMediaProbe" if env.get("ZOOM_MEDIA_ROUNDTRIP") == "1" else "ZoomProbe"], cwd=root, env=env).returncode
+    if env.get("ZOOM_MEDIA_ROUNDTRIP") == "1":
+        command = ["swift", "run", "ZoomMediaProbe"]
+    else:
+        env["ZOOM_LIVE_TEST"] = "1"
+        command = ["swift", "test", "--filter", "liveMeetingJoinAndLeave"]
+    return subprocess.run(command, cwd=root, env=env).returncode
 
 
 if __name__ == "__main__":

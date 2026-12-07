@@ -123,3 +123,24 @@ func cancellingSendDoesNotWaitForWebSocketUpgrade() async throws {
   #expect(cancelledAt.duration(to: .now) < .seconds(1))
   await connection.close()
 }
+
+@Test(
+  .enabled(if: ProcessInfo.processInfo.environment["ZOOM_LOOPBACK_PORT"] != nil),
+  arguments: ["upgrade-eof", "upgrade-response-eof"])
+func peerClosingDuringUpgradeFinishesReceive(path: String) async throws {
+  let port = try #require(ProcessInfo.processInfo.environment["ZOOM_LOOPBACK_PORT"])
+  for _ in 0..<10 {
+    let endpoint = try #require(URL(string: "ws://127.0.0.1:\(port)/\(path)"))
+    let connection = try RWGConnection(endpoint: endpoint)
+    let started = ContinuousClock.now
+    let receive = Task { try await connection.receive() }
+    let deadline = Task {
+      try await Task.sleep(for: .seconds(2))
+      await connection.close()
+    }
+    defer { deadline.cancel() }
+    await #expect(throws: (any Error).self) { try await receive.value }
+    #expect(started.duration(to: .now) < .seconds(1))
+    await connection.close()
+  }
+}

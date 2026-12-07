@@ -88,10 +88,10 @@ Debugビルドでは`--prefill-from-environment`起動引数を指定すると�
 
 ### コマンドライン
 
-`ZoomProbe`は指定した会議へ参加し、既定2秒後に退出します。`ZOOM_CLIENT_ID`、`ZOOM_CLIENT_SECRET`、`ZOOM_MEETING_NUMBER`、`ZOOM_MEETING_PASSWORD`を環境変数へ設定して実行します。
+`liveMeetingJoinAndLeave`テストは指定した会議へ参加し、既定2秒後に退出します。明示的に`ZOOM_LIVE_TEST=1`を指定した場合だけ実行します。`ZOOM_CLIENT_ID`、`ZOOM_CLIENT_SECRET`、`ZOOM_MEETING_NUMBER`、`ZOOM_MEETING_PASSWORD`を環境変数へ設定して実行します。
 
 ```sh
-swift run ZoomProbe
+ZOOM_LIVE_TEST=1 swift test --filter liveMeetingJoinAndLeave
 ```
 
 1Passwordを使う場合は、`ZOOM_1PASSWORD_ITEM`に項目名、`ZOOM_INVITATION_URL`に使用可能な会議URLを設定します。項目には`Client ID`と`Client Secret`というラベルのフィールドが必要です。スクリプトは値を子プロセスの環境へ渡し、ファイルやログへ出力しません。

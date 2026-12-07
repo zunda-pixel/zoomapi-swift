@@ -43,7 +43,6 @@ let package = Package(
     .macOS(.v27),
   ],
   products: [
-    .executable(name: "ZoomProbe", targets: ["ZoomProbe"]),
     .library(name: "ZoomMedia", targets: ["ZoomMedia"]),
     .executable(name: "ZoomMediaProbe", targets: ["ZoomMediaProbe"]),
     .library(
@@ -52,7 +51,9 @@ let package = Package(
     ),
   ],
   dependencies: [
-    .package(url: "https://github.com/vapor/websocket-kit.git", exact: "2.16.2"),
+    .package(
+      url: "https://github.com/zunda-pixel/websocket-kit.git",
+      revision: "561dec0688470d7ee51351052c90d75817e2705e"),
     .package(url: "https://github.com/apple/swift-nio.git", from: "2.105.3"),
     .package(
       url: "https://github.com/zunda-pixel/swift-webrtc.git",
@@ -91,7 +92,6 @@ let package = Package(
     .executableTarget(
       name: "MediaTransportProbe", dependencies: ["ZoomMediaTransport", "NativeMediaCodecs"]),
     .testTarget(name: "ZoomMediaTransportTests", dependencies: ["ZoomMediaTransport"]),
-    .executableTarget(name: "ZoomProbe", dependencies: ["ZoomAPI"], swiftSettings: swiftSettings),
     .executableTarget(
       name: "ZoomMediaProbe",
       dependencies: ["ZoomAPI", "ZoomMedia"]),

@@ -8,6 +8,7 @@ permissions:
 jobs:
   test:
     name: Linux tests
+    timeout-minutes: 20
     runs-on: ubuntu-26.04-arm
     container: swift:latest
     steps:

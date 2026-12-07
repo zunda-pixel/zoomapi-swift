@@ -9,6 +9,10 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlsplit
 
 
+class LoopbackServer(ThreadingHTTPServer):
+    request_queue_size = 128
+
+
 class Handler(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
 
@@ -48,7 +52,10 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         path = urlsplit(self.path).path
         query = parse_qs(urlsplit(self.path).query)
-        assert path in ["/rwg", "/malformed", "/session", "/reject", "/timeout", "/leave-ack", "/leave-close", "/kicked", "/binary-heartbeat", "/waiting", "/admitted", "/inplace", "/roster", "/unsupported-media", "/handshake-delay"]
+        assert path in ["/rwg", "/malformed", "/session", "/reject", "/timeout", "/leave-ack", "/leave-close", "/kicked", "/binary-heartbeat", "/waiting", "/admitted", "/inplace", "/roster", "/unsupported-media", "/handshake-delay", "/upgrade-eof", "/upgrade-response-eof"]
+        if path == "/upgrade-eof":
+            self.close_connection = True
+            return
         if path == "/handshake-delay":
             time.sleep(2)
             self.close_connection = True
@@ -63,11 +70,12 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Sec-WebSocket-Accept", accept)
         self.end_headers()
         self.connection.settimeout(10)
-        if path == "/malformed":
-            self.send_frame(1, b"not JSON")
+        if path == "/upgrade-response-eof":
             self.close_connection = True
             return
-        if path not in ["/rwg", "/timeout"]:
+        if path == "/malformed":
+            self.send_frame(1, b"not JSON")
+        if path not in ["/rwg", "/timeout", "/malformed"]:
             self.send_frame(1, b'{"evt":0,"seq":0}')
             self.send_frame(1, b'{"evt":0,"body":{"status":"READY"}}')
         try:
@@ -159,6 +167,6 @@ class Handler(BaseHTTPRequestHandler):
 
 
 if __name__ == "__main__":
-    server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    server = LoopbackServer(("127.0.0.1", 0), Handler)
     print(server.server_port, flush=True)
     server.serve_forever()

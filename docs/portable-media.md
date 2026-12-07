@@ -17,6 +17,8 @@ public boundary as owned BGRA pixels and 48 kHz signed Int16 PCM samples.
   `86d5ce7b65180bccb1c84cc51c8d496bbe6e47e6`. They offer
   ECDHE_RSA/AES-128-GCM with scheme-bound RSA signature verification;
   certificate fingerprints remain mandatory.
+- Linux WebSocketKit uses the pinned `zunda-pixel/websocket-kit` fork at
+  `561dec0` to fail unfinished upgrades when the TCP peer closes.
 - `1amageek/swift-nio-udp` 1.1.5 provides the actual UDP sockets. A bounded
   synchronous admission queue bridges its asynchronous writer to WebRTC.
 - Linux: libavcodec, libavutil, libswscale, libopus and zlib. The distribution's
