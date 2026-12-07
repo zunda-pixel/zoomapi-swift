@@ -21,22 +21,23 @@ extension Client {
     if case .object(let rs) = result["rsRes"], rs["status"] == .bool(false) {
       throw AuthenticationError.rejected(code: rs["errorCode"]?.integerValue.map(Int.init))
     }
-    let auth = try result.requiredString("auth")
-    let timestamp = try result.requiredString("ts")
-    let meetingID = try result.requiredString("mid")
-    let tid = try result.requiredString("tid")
+    let routing = try JSONDecoder().decode(
+      RoutingCredentials.self, from: JSONEncoder().encode(result))
+    guard
+      ![routing.auth, routing.ts, routing.mid, routing.tid, routing.sign].contains(where: \.isEmpty)
+    else { throw AuthenticationError.malformedResponse }
+    let auth = routing.auth
+    let timestamp = routing.ts
+    let meetingID = routing.mid
+    let tid = routing.tid
     let options = try result.decodeJSON(MeetingOptions.self, forKey: "meetingOptions")
     var candidates: [(String, String)] = []
     if options.isEnableGeoFenceRWC == true {
       let entries = try result.decodeJSON([GeoRWC].self, forKey: "encryptedGEORWC")
       candidates = entries.map { ($0.rwc, $0.rwcToken) }
     } else {
-      candidates = try result.jsonObject("encryptedRWC").sorted { $0.key < $1.key }.map {
-        guard case .string(let token) = $0.value else {
-          throw AuthenticationError.malformedResponse
-        }
-        return ($0.key, token)
-      }
+      candidates = try result.decodeJSON([String: String].self, forKey: "encryptedRWC")
+        .sorted { $0.key < $1.key }.map { ($0.key, $0.value) }
     }
     guard !candidates.isEmpty else { throw AuthenticationError.malformedResponse }
     var lastError: any Error = AuthenticationError.malformedResponse
@@ -46,7 +47,7 @@ extension Client {
           host: host, path: "/wc/ping/\(request.meetingNumber)", scheme: "https")
         let mediaOption =
           webRTCMedia
-          ? result["webclientFeatureOptions"]?.stringValue?.reversed().dropFirst(16).first.map(
+          ? routing.webclientFeatureOptions?.reversed().dropFirst(16).first.map(
             String.init) ?? "0"
           : "0"
         ping.queryItems = [
@@ -75,7 +76,7 @@ extension Client {
         var query: [String: String] = [
           "dn2": base64URL(request.displayName),
           "auth": auth,
-          "trackAuth": result["track_auth"]?.stringValue ?? "",
+          "trackAuth": routing.trackAuth ?? "",
           "mid": meetingID,
           "tid": tid,
           "lang": request.language,
@@ -96,7 +97,7 @@ extension Client {
           "supportPS": "0",
           "jscv": "6.10.5",
           "wccv": "6.10.5",
-          "mpwd": result["passWord"]?.stringValue ?? request.password,
+          "mpwd": routing.passWord ?? request.password,
         ]
         if webRTCMedia { query["useABAudio"] = "3" }
         if let rwcAuth = server.rwcAuth {
@@ -109,17 +110,17 @@ extension Client {
         }
         let launch: [String: JSONValue] = [
           "signType": .string("sdk"),
-          "sign": .string(try result.requiredString("sign")),
+          "sign": .string(routing.sign),
           "dn2": .string(base64URL(request.displayName)),
-          "mpwd": .string(encodeURIComponent(result["passWord"]?.stringValue ?? request.password)),
+          "mpwd": .string(encodeURIComponent(routing.passWord ?? request.password)),
           "mid": .string(meetingID),
           "auth": .string(auth),
           "ts": .string(timestamp),
           "tid": .string(tid),
-          "trackAuth": result["track_auth"] ?? .string(""),
+          "trackAuth": .string(routing.trackAuth ?? ""),
           "email": .string(encodeURIComponent(request.email)),
           "zak": request.zak.map(JSONValue.string) ?? .null,
-          "tk": .string(result["tk"]?.stringValue ?? ""),
+          "tk": .string(routing.tk ?? ""),
         ]
         return AuthorizedMeeting(endpoint: try endpoint.encodedQueryURL(), launchParameters: launch)
       } catch is CancellationError { throw CancellationError() } catch {
@@ -152,30 +153,6 @@ func base64URL(_ value: String) -> String {
 extension JSONValue {
   var stringValue: String? { if case .string(let value) = self { value } else { nil } }
   var integerValue: Int64? { if case .integer(let value) = self { value } else { nil } }
-}
-
-extension Dictionary where Key == String, Value == JSONValue {
-  func requiredString(_ key: String) throws -> String {
-    guard let string = self[key]?.stringValue, !string.isEmpty else {
-      throw AuthenticationError.malformedResponse
-    }
-    return string
-  }
-
-  func decodedJSON(_ key: String) throws -> JSONValue {
-    guard let value = self[key] else { throw AuthenticationError.malformedResponse }
-    if case .string(let string) = value {
-      return try JSONDecoder().decode(JSONValue.self, from: Data(string.utf8))
-    }
-    return value
-  }
-
-  func jsonObject(_ key: String) throws -> [String: JSONValue] {
-    guard case .object(let value) = try decodedJSON(key) else {
-      throw AuthenticationError.malformedResponse
-    }
-    return value
-  }
 }
 
 extension Optional {
@@ -221,4 +198,21 @@ extension Dictionary where Key == String, Value == JSONValue {
     }
     return try JSONDecoder().decode(type, from: data)
   }
+}
+
+private struct RoutingCredentials: Decodable {
+  enum CodingKeys: String, CodingKey {
+    case auth, ts, mid, tid, sign, passWord, webclientFeatureOptions, tk
+    case trackAuth = "track_auth"
+  }
+
+  let auth: String
+  let ts: String
+  let mid: String
+  let tid: String
+  let sign: String
+  let passWord: String?
+  let trackAuth: String?
+  let webclientFeatureOptions: String?
+  let tk: String?
 }

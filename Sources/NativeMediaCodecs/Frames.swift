@@ -35,11 +35,13 @@ public enum CodecError: Error, Sendable, Equatable {
   case native(Int32)
 }
 
+/// BGRA / Annex B adapter implemented with VideoToolbox on Apple and FFmpeg on Linux.
 @MainActor
 public protocol H264Coding: AnyObject {
   func encode(_ frame: VideoFrame, forceKeyframe: Bool) throws -> [VideoAccessUnit]
   func decode(_ unit: VideoAccessUnit) throws -> [VideoFrame]
 }
+/// 48 kHz PCM / Opus adapter implemented with AVAudioConverter on Apple and libopus on Linux.
 @MainActor
 public protocol OpusCoding: AnyObject {
   func encode(_ frame: AudioFrame) throws -> [UInt8]

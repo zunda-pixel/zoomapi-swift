@@ -109,7 +109,9 @@ func rejectsInvalidHTTPEndpoint(base: String) async throws {
   #expect(response.status)
 }
 
-@Test func resolvesAuthorizedRouteWithoutOfficialSDK() async throws {
+@Test(arguments: [true, false], [true, false])
+func resolvesAuthorizedRouteWithoutOfficialSDK(geoFence: Bool, embeddedAsString: Bool) async throws
+{
   let http = StubHTTPClient { request, body in
     #expect(request.method == .get)
     #expect(request.url?.host == "rwc.test.zoom.us")
@@ -123,16 +125,25 @@ func rejectsInvalidHTTPEndpoint(base: String) async throws {
       Data(#"{"rwg":"rwg.test.zoom.us","rwcAuth":"route-auth"}"#.utf8), HTTPResponse(status: .ok)
     )
   }
+  func embedded(_ value: JSONValue) throws -> JSONValue {
+    if embeddedAsString {
+      return .string(String(decoding: try JSONEncoder().encode(value), as: UTF8.self))
+    }
+    return value
+  }
   let response = MeetingInfoResponse(
     status: true,
     result: .object([
       "auth": .string("auth"), "ts": .string("timestamp"), "mid": .string("meeting-id"),
       "tid": .string("tracking-id"), "sign": .string("signature"), "passWord": .string("pass+word"),
       "track_auth": .string("tracking-auth"),
-      "meetingOptions": .string(#"{"isEnableGeoFenceRWC":true}"#),
-      "encryptedGEORWC": .array([
-        .object(["rwc": .string("rwc.test.zoom.us"), "rwcToken": .string("opaque+token")])
-      ]),
+      "unknown": .object(["preserved": .bool(true)]),
+      "meetingOptions": try embedded(.object(["isEnableGeoFenceRWC": .bool(geoFence)])),
+      "encryptedGEORWC": try embedded(
+        .array([
+          .object(["rwc": .string("rwc.test.zoom.us"), "rwcToken": .string("opaque+token")])
+        ])),
+      "encryptedRWC": try embedded(.object(["rwc.test.zoom.us": .string("opaque+token")])),
     ]))
   let meeting = try await MeetingClient(httpClient: http).resolveMeeting(
     response, request: MeetingJoinRequest(meetingNumber: "12345678901", displayName: "Test")

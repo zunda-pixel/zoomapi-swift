@@ -4,13 +4,53 @@
   import Synchronization
   import NativeMediaCodecs
 
-  private final class CaptureRunner: @unchecked Sendable {
-    let session = AVCaptureSession()
+  private final class CaptureRunner: Sendable {
+    private let session = Mutex(AVCaptureSession())
     private let queue = DispatchQueue(label: "zoom.camera.lifecycle")
+    var isRunning: Bool { session.withLock { $0.isRunning } }
+    var isInterrupted: Bool {
+      #if os(iOS)
+        session.withLock { $0.isInterrupted }
+      #else
+        false
+      #endif
+    }
+    func configure(relay: FrameRelay, frameQueue: DispatchQueue) throws {
+      try session.withLock { session in
+        session.beginConfiguration()
+        defer { session.commitConfiguration() }
+        session.sessionPreset = .vga640x480
+        #if os(iOS)
+          let device = AVCaptureDevice.default(
+            .builtInWideAngleCamera, for: .video, position: .front)
+        #else
+          let device = AVCaptureDevice.default(for: .video)
+        #endif
+        guard let device else { throw MediaError.cameraUnavailable }
+        let input = try AVCaptureDeviceInput(device: device)
+        guard session.canAddInput(input) else { throw MediaError.cameraUnavailable }
+        session.addInput(input)
+        let output = AVCaptureVideoDataOutput()
+        output.videoSettings = [
+          kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA
+        ]
+        output.alwaysDiscardsLateVideoFrames = true
+        output.setSampleBufferDelegate(relay, queue: frameQueue)
+        guard session.canAddOutput(output) else { throw MediaError.cameraUnavailable }
+        session.addOutput(output)
+        #if os(iOS)
+          if let connection = output.connection(with: .video),
+            connection.isVideoRotationAngleSupported(90)
+          {
+            connection.videoRotationAngle = 90
+          }
+        #endif
+      }
+    }
     func start() async {
       await withCheckedContinuation { continuation in
         queue.async { [self] in
-          session.startRunning()
+          session.withLock { $0.startRunning() }
           continuation.resume()
         }
       }
@@ -18,7 +58,7 @@
     func stop() async {
       await withCheckedContinuation { continuation in
         queue.async { [self] in
-          session.stopRunning()
+          session.withLock { $0.stopRunning() }
           continuation.resume()
         }
       }
@@ -26,7 +66,7 @@
   }
 
   private final class FrameRelay: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate,
-    @unchecked Sendable
+    Sendable
   {
     let continuation: AsyncStream<VideoFrame>.Continuation
     let count = Mutex((total: 0, nonBlack: 0))
@@ -84,12 +124,12 @@
     public var nonBlackSampleCount: Int { relay.count.withLock { $0.nonBlack } }
     public var isInterrupted: Bool {
       #if os(iOS)
-        runner.session.isInterrupted
+        runner.isInterrupted
       #else
         false
       #endif
     }
-    public var isRunning: Bool { runner.session.isRunning }
+    public var isRunning: Bool { runner.isRunning }
     public init() {
       let pair = AsyncStream<VideoFrame>.makeStream(bufferingPolicy: .bufferingNewest(3))
       frames = pair.stream
@@ -112,35 +152,7 @@
       try Task.checkCancellation()
       guard generation == token else { throw CancellationError() }
       if !configured {
-        let session = runner.session
-        session.beginConfiguration()
-        defer { session.commitConfiguration() }
-        session.sessionPreset = .vga640x480
-        #if os(iOS)
-          let device = AVCaptureDevice.default(
-            .builtInWideAngleCamera, for: .video, position: .front)
-        #else
-          let device = AVCaptureDevice.default(for: .video)
-        #endif
-        guard let device else { throw MediaError.cameraUnavailable }
-        let input = try AVCaptureDeviceInput(device: device)
-        guard session.canAddInput(input) else { throw MediaError.cameraUnavailable }
-        session.addInput(input)
-        let output = AVCaptureVideoDataOutput()
-        output.videoSettings = [
-          kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA
-        ]
-        output.alwaysDiscardsLateVideoFrames = true
-        output.setSampleBufferDelegate(relay, queue: queue)
-        guard session.canAddOutput(output) else { throw MediaError.cameraUnavailable }
-        session.addOutput(output)
-        #if os(iOS)
-          if let connection = output.connection(with: .video),
-            connection.isVideoRotationAngleSupported(90)
-          {
-            connection.videoRotationAngle = 90
-          }
-        #endif
+        try runner.configure(relay: relay, frameQueue: queue)
         configured = true
       }
       await runner.start()
@@ -166,42 +178,46 @@
     }
   }
 
-  private final class AudioRelay: @unchecked Sendable {
+  private final class AudioRelay: Sendable {
     let continuation: AsyncStream<AudioFrame>.Continuation
-    let converter: AVAudioConverter
-    private let state = Mutex([Int16]())
+    private struct State {
+      let converter: AVAudioConverter
+      var samples: [Int16] = []
+    }
+    private let state: Mutex<State>
     init(continuation: AsyncStream<AudioFrame>.Continuation, converter: AVAudioConverter) {
       self.continuation = continuation
-      self.converter = converter
+      state = Mutex(State(converter: converter))
     }
     func receive(_ input: AVAudioPCMBuffer) {
-      guard
-        let output = AVAudioPCMBuffer(
-          pcmFormat: converter.outputFormat,
-          frameCapacity: AVAudioFrameCount(
-            ceil(Double(input.frameLength) * 48000 / input.format.sampleRate)) + 32)
-      else { return }
-      var supplied = false
-      var error: NSError?
-      let status = converter.convert(to: output, error: &error) { _, result in
-        if supplied {
-          result.pointee = .noDataNow
-          return nil
+      let ready: [[Int16]] = state.withLock { state in
+        let converter = state.converter
+        guard
+          let output = AVAudioPCMBuffer(
+            pcmFormat: converter.outputFormat,
+            frameCapacity: AVAudioFrameCount(
+              ceil(Double(input.frameLength) * 48000 / input.format.sampleRate)) + 32)
+        else { return [] }
+        var supplied = false
+        var error: NSError?
+        let status = converter.convert(to: output, error: &error) { _, result in
+          if supplied {
+            result.pointee = .noDataNow
+            return nil
+          }
+          supplied = true
+          result.pointee = .haveData
+          return input
         }
-        supplied = true
-        result.pointee = .haveData
-        return input
-      }
-      guard status != .error, error == nil, let data = output.int16ChannelData?.pointee else {
-        return
-      }
-      let samples = Array(UnsafeBufferPointer(start: data, count: Int(output.frameLength)))
-      let ready = state.withLock { queue -> [[Int16]] in
-        queue += samples
+        guard status != .error, error == nil, let data = output.int16ChannelData?.pointee else {
+          return []
+        }
+        let samples = Array(UnsafeBufferPointer(start: data, count: Int(output.frameLength)))
+        state.samples += samples
         var ready: [[Int16]] = []
-        while queue.count >= 960 {
-          ready.append(Array(queue.prefix(960)))
-          queue.removeFirst(960)
+        while state.samples.count >= 960 {
+          ready.append(Array(state.samples.prefix(960)))
+          state.samples.removeFirst(960)
         }
         return ready
       }

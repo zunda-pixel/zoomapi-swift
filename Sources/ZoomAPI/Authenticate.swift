@@ -10,8 +10,13 @@ public struct MeetingJoinRequest: Sendable {
   public var onBehalfToken: String?
 
   public init(
-    meetingNumber: String, displayName: String, password: String = "", email: String = "",
-    language: String = "en-US", zak: String? = nil, onBehalfToken: String? = nil
+    meetingNumber: String,
+    displayName: String,
+    password: String = "",
+    email: String = "",
+    language: String = "en-US",
+    zak: String? = nil,
+    onBehalfToken: String? = nil
   ) {
     self.meetingNumber = meetingNumber
     self.displayName = displayName
@@ -30,13 +35,26 @@ extension Client {
   ) async throws -> MeetingInfoResponse {
     let signature = try await credentials.sign(meetingNumber: request.meetingNumber)
     let response = try await fetchMeetingInfo(fields: [
-      "meetingNumber": request.meetingNumber, "userName": request.displayName,
-      "passWord": encodeURIComponent(request.password), "signature": signature,
-      "signatureType": "sdk", "apiKey": credentials.clientID,
-      "lang": request.language, "userEmail": request.email, "cv": "6.10.5",
-      "proxy": "1", "sdkOrigin": "https://zoom.us", "sdkUrl": "https://zoom.us",
-      "tk": "", "ztk": request.zak ?? "", "zsk": "", "ulsm": "0",
-      "captcha": "", "captchaName": "", "suid": "", "customerKey": "",
+      "meetingNumber": request.meetingNumber,
+      "userName": request.displayName,
+      "passWord": encodeURIComponent(request.password),
+      "signature": signature,
+      "signatureType": "sdk",
+      "apiKey": credentials.clientID,
+      "lang": request.language,
+      "userEmail": request.email,
+      "cv": "6.10.5",
+      "proxy": "1",
+      "sdkOrigin": "https://zoom.us",
+      "sdkUrl": "https://zoom.us",
+      "tk": "",
+      "ztk": request.zak ?? "",
+      "zsk": "",
+      "ulsm": "0",
+      "captcha": "",
+      "captchaName": "",
+      "suid": "",
+      "customerKey": "",
       "obfToken": encodeURIComponent(request.onBehalfToken ?? ""),
     ])
     guard response.status else { throw AuthenticationError.rejected(code: response.errorCode) }

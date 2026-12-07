@@ -4,7 +4,7 @@
   import VideoToolbox
   import Synchronization
 
-  private final class VideoCollector: @unchecked Sendable {
+  private final class VideoCollector: Sendable {
     struct State {
       var units: [VideoAccessUnit] = []
       var frames: [VideoFrame] = []
