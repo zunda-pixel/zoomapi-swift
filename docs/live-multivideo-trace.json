@@ -1,0 +1,111 @@
+{
+  "date": "2026-12-04",
+  "independent_swift_clients": 3,
+  "simultaneous_video_sources_per_client": 2,
+  "initial_video_receiver_slots": 1,
+  "dynamic_receiver_creation_verified": true,
+  "source_colors": [
+    "red",
+    "green",
+    "blue"
+  ],
+  "baseline": {
+    "probe_exit_code": 0,
+    "concurrent_receive_windows": 15,
+    "window_interval_frames": 30,
+    "source_checks": [
+      {
+        "receiver_peer": 1,
+        "sender_peer": 2,
+        "decoded_frames": 444,
+        "matching_color_frames": 444
+      },
+      {
+        "receiver_peer": 1,
+        "sender_peer": 3,
+        "decoded_frames": 443,
+        "matching_color_frames": 443
+      },
+      {
+        "receiver_peer": 2,
+        "sender_peer": 1,
+        "decoded_frames": 444,
+        "matching_color_frames": 444
+      },
+      {
+        "receiver_peer": 2,
+        "sender_peer": 3,
+        "decoded_frames": 443,
+        "matching_color_frames": 443
+      },
+      {
+        "receiver_peer": 3,
+        "sender_peer": 1,
+        "decoded_frames": 444,
+        "matching_color_frames": 444
+      },
+      {
+        "receiver_peer": 3,
+        "sender_peer": 2,
+        "decoded_frames": 444,
+        "matching_color_frames": 444
+      }
+    ]
+  },
+  "extended_run": {
+    "probe_exit_code": 0,
+    "concurrent_receive_windows": 44,
+    "source_checks": [
+      {
+        "receiver_peer": 1,
+        "sender_peer": 2,
+        "current_track_frames": 794,
+        "matching_color_frames": 794
+      },
+      {
+        "receiver_peer": 1,
+        "sender_peer": 3,
+        "current_track_frames": 795,
+        "matching_color_frames": 795
+      },
+      {
+        "receiver_peer": 2,
+        "sender_peer": 1,
+        "current_track_frames": 793,
+        "matching_color_frames": 793
+      },
+      {
+        "receiver_peer": 2,
+        "sender_peer": 3,
+        "current_track_frames": 794,
+        "matching_color_frames": 794
+      },
+      {
+        "receiver_peer": 3,
+        "sender_peer": 1,
+        "current_track_frames": 793,
+        "matching_color_frames": 793
+      },
+      {
+        "receiver_peer": 3,
+        "sender_peer": 2,
+        "current_track_frames": 794,
+        "matching_color_frames": 794
+      }
+    ],
+    "aggregate_video_frames_decoded_per_client": [
+      2685,
+      2685,
+      2685
+    ],
+    "note": "Per-source counters reset when Zoom replaces a receive track; aggregate RTP statistics include earlier track generations."
+  },
+  "example_ui": {
+    "received_three_synthetic_sources": true,
+    "correct_participant_name_per_color": true,
+    "horizontal_tile_navigation_verified": true,
+    "subscriptions_follow_scroll_position": false
+  },
+  "media_recorded": false,
+  "official_zoom_sdk_linked": false
+}

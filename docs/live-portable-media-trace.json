@@ -1,0 +1,36 @@
+{
+  "date": "2026-12-05",
+  "platform": "Ubuntu 24.04 aarch64, Swift 6.4.3",
+  "transport": "pure Swift WebRTC, NIO UDP, production Zoom SDP",
+  "peers": 3,
+  "decodedVideoFrames": [
+    453,
+    448,
+    447
+  ],
+  "decodedAudioSamples": [
+    1367040,
+    1393920,
+    1395840
+  ],
+  "pcmRMS": [
+    1412,
+    1411,
+    1412
+  ],
+  "remoteToneMatches": [
+    true,
+    true,
+    true
+  ],
+  "allSixVideoPairsCorrectColorAndAtLeast30Frames": true,
+  "concurrentReceiveWindows": 15,
+  "normalLeave": true,
+  "result": "PASS",
+  "openssl": {
+    "ECDSA": true,
+    "RSA": true,
+    "exporter60BytesEqual": true,
+    "wrongFingerprintRejected": true
+  }
+}

@@ -1,0 +1,58 @@
+{
+  "date": "2026-12-04",
+  "timezone": "Asia/Tokyo",
+  "verification": "Swift-only client, live Zoom server responses captured by Proxyman",
+  "flow_id": "1403",
+  "launch_id": "D761D5DD-7896-4BA1-9CE6-0B03CC4AA462",
+  "http": {
+    "meeting_info": 200,
+    "rwc_ping": 200,
+    "websocket_upgrade": 101
+  },
+  "media_channels_opened": false,
+  "trace": [
+    {
+      "direction": "server",
+      "event": 0,
+      "sequence": 0
+    },
+    {
+      "direction": "server",
+      "event": 0,
+      "sequence": 1,
+      "status": "READY"
+    },
+    {
+      "direction": "client",
+      "event": 4301,
+      "sequence": 2
+    },
+    {
+      "direction": "server",
+      "event": 4098,
+      "sequence": 4,
+      "result": 0
+    },
+    {
+      "direction": "client",
+      "event": 0,
+      "sequence": 3
+    },
+    {
+      "direction": "server",
+      "event": 0,
+      "sequence": 126
+    },
+    {
+      "direction": "client",
+      "event": 4103,
+      "sequence": 4
+    },
+    {
+      "direction": "server",
+      "event": 7939,
+      "sequence": 136,
+      "reason": 1
+    }
+  ]
+}
